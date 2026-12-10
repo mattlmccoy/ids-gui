@@ -457,7 +457,17 @@ function onData(data) {
   dataBuffer.push(point);
   if (dataBuffer.length > MAX_POINTS) dataBuffer = dataBuffer.slice(-MAX_POINTS);
   if (!store.replayActive) persistTrendPoint(point);
+  // Nobody can see the charts while the page is hidden (e.g. behind MetIndustrial). Redrawing
+  // three charts every second there is wasted main-thread work, so catch up once on return.
+  if (typeof document !== 'undefined' && document.hidden) { chartsStale = true; return; }
   refreshCharts();
+}
+
+let chartsStale = false;
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && chartsStale) { chartsStale = false; refreshCharts(); }
+  });
 }
 
 function refreshCharts() {

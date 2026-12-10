@@ -164,6 +164,13 @@ if (!debug.includes('Observed pump usage') || !diagnostics.includes('observedPum
 for (const marker of ['unclean-session-end', 'execution-gap', 'usb-disconnected', 'telemetry-stale', 'reconnect-failed', 'page-freeze']) {
   if (!(incidentLog + serial).includes(marker)) throw new Error(`Persistent system incident logging is missing ${marker}`);
 }
+const linkWorker = read('js/serial-worker.js');
+for (const marker of ['{"GET":"ALL"}', 'screen-frozen', 'freeze-auto-stop', 'allModesOffCommands', 'usb-disconnected', 'telemetry-stale', 'reconnect-failed']) {
+  if (!linkWorker.includes(marker)) throw new Error(`Background serial link is missing ${marker}`);
+}
+if (!serial.includes("new URL('./serial-worker.js', import.meta.url)") || !operation.includes('freeze-stop-minutes')) {
+  throw new Error('Background serial link is not wired into the page and Operation settings');
+}
 if (!read('js/app.js').includes('initIncidentLog(') || !debug.includes('System & USB incident log') || !diagnostics.includes('persistentSystemIncidents')) {
   throw new Error('Persistent system/USB incident log is not fully integrated');
 }

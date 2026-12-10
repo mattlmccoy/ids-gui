@@ -3,6 +3,27 @@
 All notable changes to this project are documented in this file. The most recent entries are
 also shown in-app via the header **What's new** dropdown (see `js/changelog.js`).
 
+## 2026-12-10
+
+### Fixed
+- A frozen IDS page (plain grey screen) stopped the 1 s telemetry poll, so the controller timed
+  out and shut off. The Web Serial link now runs in a dedicated worker (`js/serial-worker.js`) and
+  keeps polling while the page is frozen. Browsers without Web Serial in workers fall back to the
+  previous in-page link.
+- Reconnect after a USB drop no longer alternates with "The port is already open": the port is
+  now fully released (reader cancelled, read loop finished) before `close()`.
+- Reconnect attempts are sampled in the incident log so a long outage cannot evict the 500-entry
+  history.
+- A Chrome prerender of the page could take over the heartbeat marker and silently stop the live
+  session's heartbeat; prerenders are now ignored and a stale marker is reclaimed.
+
+### Added
+- **Frozen-screen stop** setting on Operation (default 10 min, or Never): if the page stays
+  frozen that long, the background link sends All Modes Off because no one can see alarms.
+- Incident log records `screen-frozen`, `screen-recovered`, `freeze-auto-stop`,
+  `main-thread-stall` (freezes of 2 s or more), `memory-high`, and page memory in every heartbeat.
+- Trend charts skip redraws while the page is hidden and catch up when it is shown.
+
 ## 2026-11-19
 
 ### Added

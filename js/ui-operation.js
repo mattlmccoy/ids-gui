@@ -1,7 +1,8 @@
 /* ===== ui-operation.js — Operation tab (dashboard layout) ===== */
 
 import store from './state.js';
-import { connect as serialConnect, disconnect as serialDisconnect } from './serial.js';
+import { connect as serialConnect, disconnect as serialDisconnect, getFreezeStopMinutes, setFreezeStopMinutes, getLinkMode } from './serial.js';
+import { FREEZE_STOP_MINUTE_OPTIONS } from './serial-link.js';
 import { send } from './transport.js';
 import { flashSentButton } from './utils.js';
 import { decodeAlarmStatus, isActiveError } from './errors.js';
@@ -402,6 +403,11 @@ function modeHelpHTML() {
         <div class="mode-autooff-settings">${timers}</div>
         <small><i class="bi bi-shield-exclamation me-1"></i>This depends on this browser remaining open, awake, and connected. It is not a safety timer or emergency stop. Flush is excluded because R17's internal five-second timer is defective and cannot be repaired by repeated GUI commands.</small>
       </div>
+      <div class="mode-safeguard-panel">
+        <div><strong>Frozen-screen stop</strong><p>The USB link runs in the background, so the controller stays polled if this screen freezes. If the screen stays frozen this long, the link sends All Modes Off, because no one can see alarms.</p></div>
+        <div class="mode-autooff-settings"><label class="mode-autooff-setting"><span>Stop after</span><select id="freeze-stop-minutes" class="form-select form-select-sm">${FREEZE_STOP_MINUTE_OPTIONS.map(minutes => `<option value="${minutes}">${minutes ? `${minutes} min` : 'Never'}</option>`).join('')}</select></label></div>
+        <small><i class="bi bi-info-circle me-1"></i>Background link: <span id="link-mode-label">starting…</span>. Only applies while the browser itself is still running.</small>
+      </div>
     </div>
   </details>`;
 }
@@ -411,6 +417,7 @@ function modeHelpHTML() {
 function bindEvents() {
   initModeTooltips();
   initAutoOffControls();
+  initFreezeStopControl();
 
   document.getElementById('btn-connect').addEventListener('click', () => serialConnect());
 
@@ -1042,6 +1049,22 @@ function reconcilePendingModes(data) {
       store.log('warning', `${key} command was not confirmed`);
     }
   }
+}
+
+function initFreezeStopControl() {
+  const select = document.getElementById('freeze-stop-minutes');
+  if (select) {
+    select.value = String(getFreezeStopMinutes());
+    select.addEventListener('change', () => { select.value = String(setFreezeStopMinutes(select.value)); });
+  }
+  const label = document.getElementById('link-mode-label');
+  const refresh = () => {
+    if (!label) return;
+    if (store.connection !== 'CONNECTED') { label.textContent = 'used when connected'; return; }
+    label.textContent = getLinkMode() === 'worker' ? 'active' : 'not supported by this browser (in-page link)';
+  };
+  refresh();
+  store.on('connection', refresh);
 }
 
 function initAutoOffControls() {

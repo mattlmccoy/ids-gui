@@ -3,6 +3,17 @@
 
 export const CHANGELOG = [
   {
+    version: '2026-12-10',
+    title: 'A frozen screen no longer shuts the IDS down',
+    items: [
+      'The USB link now runs on its own background thread, so the controller keeps being polled even if the IDS screen freezes (the plain grey screen).',
+      'If the screen stays frozen past the Frozen-screen stop limit (default 10 min, in "What do these modes do?" on Operation), the link sends All Modes Off on purpose.',
+      'Trend charts no longer redraw while the page is hidden behind other windows.',
+      'The incident log now records screen freezes, page memory use, and a heartbeat that a Chrome pre-load can no longer break; reconnect attempts no longer flood it.',
+      'Fixed a reconnect bug that made every other attempt fail with "The port is already open".'
+    ]
+  },
+  {
     version: '2026-11-19',
     title: 'Persistent shutdown and USB incident history',
     items: [

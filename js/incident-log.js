@@ -8,15 +8,28 @@ const MAX_INCIDENTS = 500;
 const HEARTBEAT_INTERVAL_MS = 15_000;
 const UNCLEAN_SESSION_AGE_MS = 45_000;
 const EXECUTION_GAP_MS = 120_000;
+const MAIN_THREAD_STALL_MS = 2_000;
+const HEAP_WARNING_MB = [512, 1024, 2048];
 
 let initialized = false;
 let heartbeatTimer = null;
 let sessionId = '';
+let sessionStartedAt = '';
+let sessionMode = 'serial';
 let lastTelemetryAt = null;
+let heapWarningsRaised = 0;
 
 export function initIncidentLog({ mode = 'serial' } = {}) {
   if (initialized) return;
+  // Chrome pre-loads ("prerenders") the page while the address is being typed. A prerender runs
+  // this code hidden and is then thrown away, but it used to overwrite the live session's marker
+  // and silently stop that session's heartbeat. Only start once the page is really shown.
+  if (typeof document !== 'undefined' && document.prerendering) {
+    document.addEventListener('prerenderingchange', () => initIncidentLog({ mode }), { once: true });
+    return;
+  }
   initialized = true;
+  sessionMode = mode;
 
   const now = Date.now();
   const previous = readJson(SESSION_KEY, null);
@@ -26,16 +39,18 @@ export function initIncidentLog({ mode = 'serial' } = {}) {
   }
 
   sessionId = createId();
+  sessionStartedAt = new Date(now).toISOString();
   writeSession({
     id: sessionId,
     active: true,
     cleanExit: false,
     mode,
-    startedAt: new Date(now).toISOString(),
+    startedAt: sessionStartedAt,
     heartbeatAt: new Date(now).toISOString(),
     connection: store.connection,
     visibility: pageVisibility(),
-    lastTelemetryAt: null
+    lastTelemetryAt: null,
+    heapMB: heapMB()
   });
   recordIncident('app-start', 'info', 'IDS application started.', { mode, visibility: pageVisibility() });
 
@@ -49,6 +64,7 @@ export function initIncidentLog({ mode = 'serial' } = {}) {
   store.on('data', () => { lastTelemetryAt = new Date().toISOString(); });
 
   heartbeatTimer = setInterval(updateHeartbeat, HEARTBEAT_INTERVAL_MS);
+  observeMainThreadStalls();
 
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', () => {
@@ -137,8 +153,23 @@ export function classifyPriorSession(marker, now = Date.now(), staleMs = UNCLEAN
     lastTelemetryAt: marker.lastTelemetryAt || null,
     lastConnection: marker.connection || 'unknown',
     lastVisibility: marker.visibility || 'unknown',
+    lastHeapMB: Number.isFinite(marker.heapMB) ? marker.heapMB : null,
     detectedAfterMs: Math.max(0, now - heartbeatMs)
   };
+}
+
+/**
+ * Whether this session may write the shared heartbeat marker. Another page instance can take the
+ * marker over (a second tab, or a Chrome prerender that was then discarded). Previously the live
+ * session gave up its heartbeat forever in that case; now it reclaims a marker whose owner has
+ * exited or stopped beating, while still deferring to another instance that is genuinely alive.
+ */
+export function canClaimSessionMarker(marker, ownId, now = Date.now(), staleMs = UNCLEAN_SESSION_AGE_MS) {
+  if (!ownId) return false;
+  if (!marker || typeof marker !== 'object' || marker.id === ownId) return true;
+  if (marker.active !== true || marker.cleanExit === true) return true;
+  const heartbeatMs = Date.parse(marker.heartbeatAt || marker.startedAt || '');
+  return !Number.isFinite(heartbeatMs) || now - heartbeatMs >= staleMs;
 }
 
 export function trimIncidents(entries, max = MAX_INCIDENTS) {
@@ -163,16 +194,18 @@ function markSessionExit(trigger, extra = {}) {
 
 function markSessionActive() {
   const current = readJson(SESSION_KEY, {});
-  if (current.id !== sessionId) return;
-  writeSession({ ...current, active: true, cleanExit: false, exitedAt: null, exitTrigger: null });
+  if (current.id === sessionId) writeSession({ ...current, active: true, cleanExit: false, exitedAt: null, exitTrigger: null });
   if (!heartbeatTimer) heartbeatTimer = setInterval(updateHeartbeat, HEARTBEAT_INTERVAL_MS);
   updateHeartbeat();
 }
 
 function updateHeartbeat() {
-  const current = readJson(SESSION_KEY, {});
-  if (!sessionId || current.id !== sessionId) return;
+  const stored = readJson(SESSION_KEY, {});
   const now = Date.now();
+  if (!canClaimSessionMarker(stored, sessionId, now)) return;
+  const current = stored?.id === sessionId ? stored : {
+    id: sessionId, mode: sessionMode, startedAt: sessionStartedAt, reclaimedFrom: stored?.id || null
+  };
   const previousHeartbeatMs = Date.parse(current.heartbeatAt || '');
   if (current.active === true && Number.isFinite(previousHeartbeatMs) && now - previousHeartbeatMs >= EXECUTION_GAP_MS) {
     recordIncident('execution-gap', 'warning', 'IDS browser execution paused for at least two minutes.', {
@@ -191,8 +224,51 @@ function updateHeartbeat() {
     heartbeatAt: new Date(now).toISOString(),
     connection: store.connection,
     visibility: pageVisibility(),
-    lastTelemetryAt
+    lastTelemetryAt,
+    heapMB: heapMB()
   });
+  checkHeapGrowth();
+}
+
+/* A frozen page shows plain grey when brought back to the front and stops polling the controller.
+   Long tasks are reported once they finish, so any multi-second freeze that recovers is captured
+   with its length; one that never recovers shows up as the last heartbeat on the next launch. */
+function observeMainThreadStalls() {
+  if (typeof PerformanceObserver === 'undefined') return;
+  try {
+    const observer = new PerformanceObserver(list => {
+      for (const entry of list.getEntries()) {
+        if (entry.duration < MAIN_THREAD_STALL_MS) continue;
+        recordIncident('main-thread-stall', 'warning', `IDS page was frozen for ${(entry.duration / 1000).toFixed(1)} s.`, {
+          durationMs: Math.round(entry.duration),
+          startedAt: new Date(performance.timeOrigin + entry.startTime).toISOString(),
+          connection: store.connection,
+          visibility: pageVisibility(),
+          heapMB: heapMB()
+        });
+      }
+    });
+    observer.observe({ type: 'longtask', buffered: true });
+  } catch (_) { /* longtask timing unavailable */ }
+}
+
+function checkHeapGrowth() {
+  const mb = heapMB();
+  if (!Number.isFinite(mb)) return;
+  while (heapWarningsRaised < HEAP_WARNING_MB.length && mb >= HEAP_WARNING_MB[heapWarningsRaised]) {
+    recordIncident('memory-high', 'warning', `IDS page memory reached ${mb} MB.`, {
+      heapMB: mb,
+      thresholdMB: HEAP_WARNING_MB[heapWarningsRaised],
+      sessionStartedAt,
+      visibility: pageVisibility()
+    });
+    heapWarningsRaised += 1;
+  }
+}
+
+function heapMB() {
+  const used = globalThis.performance?.memory?.usedJSHeapSize;
+  return Number.isFinite(used) ? Math.round(used / 1e6) : null;
 }
 
 function writeSession(value) { writeJson(SESSION_KEY, value); }

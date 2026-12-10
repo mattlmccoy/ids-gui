@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { shouldAutoReconnect, selectReconnectPort, nextReconnectDelayMs, isTelemetryStale, STALE_TELEMETRY_MS } from '../js/serial-reconnect.js';
+import { shouldAutoReconnect, selectReconnectPort, nextReconnectDelayMs, isTelemetryStale, STALE_TELEMETRY_MS, shouldRecordReconnectAttempt } from '../js/serial-reconnect.js';
 
 test('shouldAutoReconnect only for unexpected drops while enabled', () => {
   assert.equal(shouldAutoReconnect('unexpected', true), true);
@@ -36,4 +36,15 @@ test('isTelemetryStale detects a silent drop (device stopped sending without a U
   // Never received a frame (0 / null) — not stale yet; connect path handles first frame.
   assert.equal(isTelemetryStale(0, now, STALE_TELEMETRY_MS), false);
   assert.equal(isTelemetryStale(null, now, STALE_TELEMETRY_MS), false);
+});
+
+test('shouldRecordReconnectAttempt keeps the first attempts, then samples so a long outage cannot flood the incident log', () => {
+  assert.deepEqual([1, 2, 3].map(shouldRecordReconnectAttempt), [true, true, true]);
+  assert.equal(shouldRecordReconnectAttempt(4), false);
+  assert.equal(shouldRecordReconnectAttempt(19), false);
+  assert.equal(shouldRecordReconnectAttempt(20), true);
+  assert.equal(shouldRecordReconnectAttempt(40), true);
+  // 300 attempts (~15 min outage) produce a small, bounded number of entries.
+  const recorded = Array.from({ length: 300 }, (_, i) => i + 1).filter(shouldRecordReconnectAttempt).length;
+  assert.ok(recorded <= 20, `recorded ${recorded}`);
 });

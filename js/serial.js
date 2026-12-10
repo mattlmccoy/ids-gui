@@ -1,22 +1,26 @@
-/* ===== serial.js — Web Serial API layer ===== */
+/* ===== serial.js — Web Serial API layer =====
+   Preferred path: the USB link runs in a background thread (js/serial-worker.js) so a frozen
+   screen cannot stop the controller from being polled. This page only picks the device (that
+   needs the operator's click) and relays telemetry, commands and incidents. If the browser cannot
+   run Web Serial in a worker, the original in-page link below is used unchanged. */
 
 import store from './state.js';
 import { handleSimulatedCommand } from './firmware-simulator.js';
-import { shouldAutoReconnect, selectReconnectPort, nextReconnectDelayMs, isTelemetryStale, STALE_TELEMETRY_MS } from './serial-reconnect.js';
+import { shouldAutoReconnect, selectReconnectPort, nextReconnectDelayMs, isTelemetryStale, STALE_TELEMETRY_MS, shouldRecordReconnectAttempt } from './serial-reconnect.js';
 import { recordIncident } from './incident-log.js';
+import {
+  ARDUINO_VENDOR_ID, BAUD_RATE, BUFFER_MAX, LINK_PROBE_TIMEOUT_MS,
+  createFrameParser, clampPollInterval, normalizeFreezeStopMinutes
+} from './serial-link.js';
 
-const BAUD_RATE = 115200;
-const ARDUINO_VENDOR_ID = 0x2341;
-const BUFFER_MAX = 8192; // 8 KB overflow guard
 const NOMINAL_POLL_INTERVAL_MS = 1000;
-const POLL_INTERVAL_MIN_MS = 200;
-const POLL_INTERVAL_MAX_MS = 5000;
-const LINK_PROBE_TIMEOUT_MS = 3000;
+const FREEZE_STOP_PREF_KEY = 'ids.linkFreezeStopMinutes';
 
 let port = null;
 let reader = null;
 let writer = null;
 let readLoopActive = false;
+let readLoopPromise = null;
 let pollTimer = null;
 let pollIntervalMs = NOMINAL_POLL_INTERVAL_MS;
 let autoReconnect = true;
@@ -24,74 +28,20 @@ let reconnectTimer = null;
 let reconnectAttempts = 0;
 let lastFrameAt = 0;
 let staleWatchdogTimer = null;
+let lastReconnectPortCount = null;
+let lastReconnectError = '';
 
-/* ---------- Brace-counting JSON frame parser ---------- */
+/* ---------- JSON frame parser (shared with the background link) ---------- */
 
-let buffer = '';
+const parser = createFrameParser(BUFFER_MAX);
 
-/**
- * Feed raw serial text into the frame parser.
- * Extracts complete JSON objects using brace counting,
- * handles partial frames, nested braces, and garbage data.
- * Returns an array of parsed JSON objects.
- */
 function parseFrames(chunk) {
-  buffer += chunk;
-
-  // Overflow guard
-  if (buffer.length > BUFFER_MAX) {
-    console.warn('[serial] Buffer overflow, discarding', buffer.length, 'bytes');
-    store.log('warning', `Serial buffer overflow (${buffer.length} bytes) — data discarded`);
-    buffer = '';
-    return [];
+  const { frames, overflowBytes } = parser.push(chunk);
+  if (overflowBytes) {
+    console.warn('[serial] Buffer overflow, discarding', overflowBytes, 'bytes');
+    store.log('warning', `Serial buffer overflow (${overflowBytes} bytes) — data discarded`);
   }
-
-  const results = [];
-  let safety = 50; // prevent infinite loop on pathological input
-
-  while (safety-- > 0) {
-    // Find first opening brace
-    const start = buffer.indexOf('{');
-    if (start === -1) {
-      buffer = ''; // no JSON anywhere, discard garbage
-      break;
-    }
-    // Discard garbage before the brace
-    if (start > 0) buffer = buffer.substring(start);
-
-    // Count braces to find matching close
-    let depth = 0;
-    let end = -1;
-    let inString = false;
-    let escaped = false;
-
-    for (let i = 0; i < buffer.length; i++) {
-      const ch = buffer[i];
-      if (escaped) { escaped = false; continue; }
-      if (ch === '\\' && inString) { escaped = true; continue; }
-      if (ch === '"') { inString = !inString; continue; }
-      if (inString) continue;
-      if (ch === '{') depth++;
-      if (ch === '}') {
-        depth--;
-        if (depth === 0) { end = i; break; }
-      }
-    }
-
-    if (end === -1) break; // incomplete frame, wait for more data
-
-    const frame = buffer.substring(0, end + 1);
-    buffer = buffer.substring(end + 1);
-
-    try {
-      const obj = JSON.parse(frame);
-      results.push(obj);
-    } catch (e) {
-      console.warn('[serial] JSON parse error, discarding frame:', frame.substring(0, 80));
-    }
-  }
-
-  return results;
+  return frames;
 }
 
 /* ---------- Read Loop ---------- */
@@ -131,7 +81,8 @@ async function readLoop() {
         visibility: pageVisibility(),
         port: portDescription(port)
       });
-      await disconnect('unexpected');
+      // Not awaited: disconnect() waits for this loop to finish releasing the port.
+      void disconnect('unexpected');
       break;
     }
   }
@@ -190,6 +141,33 @@ async function writeRaw(jsonStr) {
   await writer.write(new TextEncoder().encode(jsonStr + '\n'));
 }
 
+function startReadLoop() {
+  readLoopActive = true;
+  readLoopPromise = readLoop().catch(err => console.error('[serial] readLoop exited:', err));
+}
+
+/**
+ * Fully release the port. The read loop holds the readable stream's lock, so the reader must be
+ * cancelled AND the loop allowed to release the lock before close() can succeed. Previously these
+ * steps were fire-and-forget: close() failed silently, the port stayed open, and every other
+ * reconnect attempt died with "The port is already open", doubling recovery time after a USB drop.
+ */
+async function releasePort() {
+  readLoopActive = false;
+  const activeReader = reader;
+  if (activeReader) { try { await activeReader.cancel(); } catch (_) { /* ignore */ } }
+  const loop = readLoopPromise;
+  readLoopPromise = null;
+  if (loop) await loop;
+  try { reader?.releaseLock(); } catch (_) { /* ignore */ }
+  reader = null;
+  try { writer?.releaseLock(); } catch (_) { /* ignore */ }
+  writer = null;
+  const closing = port;
+  port = null;
+  if (closing) { try { await closing.close(); } catch (_) { /* already closed / device gone */ } }
+}
+
 /**
  * Prove the reopened link works in both directions before declaring CONNECTED.
  * After a power-cycle the browser can reopen a stale port handle that accepts open()
@@ -214,6 +192,8 @@ function probeLink(timeoutMs) {
 function cancelReconnect() {
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
   reconnectAttempts = 0;
+  lastReconnectPortCount = null;
+  lastReconnectError = '';
 }
 
 function beginAutoReconnect() {
@@ -234,22 +214,25 @@ async function tryReconnect() {
   reconnectTimer = null;
   if (!autoReconnect) { cancelReconnect(); return; }
   reconnectAttempts += 1;
-  recordIncident('reconnect-attempt', 'info', `Serial reconnect attempt ${reconnectAttempts}.`, { visibility: pageVisibility() });
+  const sampled = shouldRecordReconnectAttempt(reconnectAttempts);
+  if (sampled) recordIncident('reconnect-attempt', 'info', `Serial reconnect attempt ${reconnectAttempts}.`, { visibility: pageVisibility() });
   try {
     const ports = await navigator.serial.getPorts();
     const target = selectReconnectPort(ports, ARDUINO_VENDOR_ID);
-    recordIncident('reconnect-ports', 'info', `Reconnect can see ${ports.length} previously authorized serial port(s).`, {
-      portCount: ports.length,
-      selectedPort: portDescription(target)
-    });
+    if (sampled || ports.length !== lastReconnectPortCount) {
+      recordIncident('reconnect-ports', 'info', `Reconnect attempt ${reconnectAttempts} can see ${ports.length} previously authorized serial port(s).`, {
+        portCount: ports.length,
+        selectedPort: portDescription(target)
+      });
+    }
+    lastReconnectPortCount = ports.length;
     if (target) {
       port = target;
       await port.open({ baudRate: BAUD_RATE });
       writer = port.writable.getWriter();
-      buffer = '';
+      parser.reset();
       attachDisconnectListener();
-      readLoopActive = true;
-      readLoop().catch(err => console.error('[serial] readLoop exited:', err));
+      startReadLoop();
       // Only claim CONNECTED once the controller actually answers; otherwise tear the
       // half-open port down and try again, instead of sitting in a dead "connected" state.
       const alive = await probeLink(LINK_PROBE_TIMEOUT_MS);
@@ -265,18 +248,15 @@ async function tryReconnect() {
       return;
     }
   } catch (err) {
-    recordIncident('reconnect-failed', 'warning', `Serial reconnect attempt ${reconnectAttempts} failed: ${err.message}`, {
-      ...errorDetails(err),
-      visibility: pageVisibility(),
-      port: portDescription(port)
-    });
-    readLoopActive = false;
-    try { reader?.cancel(); } catch (_) { /* ignore */ }
-    reader = null;
-    try { writer?.releaseLock(); } catch (_) { /* ignore */ }
-    writer = null;
-    try { await port?.close(); } catch (_) { /* ignore */ }
-    port = null;
+    if (sampled || err.message !== lastReconnectError) {
+      recordIncident('reconnect-failed', 'warning', `Serial reconnect attempt ${reconnectAttempts} failed: ${err.message}`, {
+        ...errorDetails(err),
+        visibility: pageVisibility(),
+        port: portDescription(port)
+      });
+    }
+    lastReconnectError = err.message;
+    await releasePort();
   }
   // After several failed attempts the re-enumerated device may not be re-offered by the
   // browser (a power-cycle can require re-granting the port). Nudge the user once.
@@ -286,9 +266,9 @@ async function tryReconnect() {
   if (autoReconnect) scheduleReconnect(nextReconnectDelayMs(reconnectAttempts));
 }
 
-/* ---------- Public API ---------- */
+/* ---------- In-page link (fallback) ---------- */
 
-export async function connect() {
+async function connectInPage() {
   if (store.connection === 'CONNECTED' || store.connection === 'CONNECTING') return;
 
   autoReconnect = true;
@@ -310,8 +290,8 @@ export async function connect() {
     store.log('info', `Connected at ${BAUD_RATE} baud`);
     recordIncident('serial-connected', 'info', `Serial port opened at ${BAUD_RATE} baud.`, { port: portDescription(port) });
 
-    buffer = ''; // reset parser buffer on new connection
-    readLoop().catch(err => console.error('[serial] readLoop exited:', err));
+    parser.reset(); // reset parser buffer on new connection
+    startReadLoop();
     startPolling();
 
     attachDisconnectListener();
@@ -329,27 +309,16 @@ export async function connect() {
   }
 }
 
-export async function disconnect(reason = 'manual') {
+async function disconnectInPage(reason = 'manual') {
   recordIncident('serial-disconnect', reason === 'manual' ? 'info' : 'warning', `Serial disconnect cleanup started (${reason}).`, {
     reason,
     connection: store.connection,
     visibility: pageVisibility(),
     port: portDescription(port)
   });
-  readLoopActive = false;
   stopPolling();
-
-  try { writer?.releaseLock(); } catch (_) { /* ignore */ }
-  writer = null;
-
-  try { reader?.cancel(); } catch (_) { /* ignore */ }
-  try { reader?.releaseLock(); } catch (_) { /* ignore */ }
-  reader = null;
-
-  try { await port?.close(); } catch (_) { /* ignore */ }
-  port = null;
-
-  buffer = '';
+  await releasePort();
+  parser.reset();
 
   if (reason === 'manual') {
     autoReconnect = false;
@@ -370,12 +339,7 @@ export async function disconnect(reason = 'manual') {
   }
 }
 
-/**
- * Send a JSON string to the firmware.
- * Appends newline terminator automatically.
- */
-export async function send(jsonStr) {
-  if (store.simulationActive) return handleSimulatedCommand(jsonStr);
+async function sendInPage(jsonStr) {
   if (!writer || store.connection !== 'CONNECTED') {
     console.warn('[serial] Cannot send — not connected');
     return false;
@@ -393,6 +357,177 @@ export async function send(jsonStr) {
   }
 }
 
+/* ---------- Background link (preferred) ---------- */
+
+let linkMode = 'inpage';
+let linkWorker = null;
+let linkReady = null;
+let nextRequestId = 1;
+const pendingRequests = new Map();
+
+function readFreezeStopMinutes() {
+  try { return normalizeFreezeStopMinutes(globalThis.localStorage?.getItem(FREEZE_STOP_PREF_KEY)); }
+  catch (_) { return normalizeFreezeStopMinutes(null); }
+}
+
+export function getFreezeStopMinutes() { return readFreezeStopMinutes(); }
+
+export function setFreezeStopMinutes(minutes) {
+  const value = normalizeFreezeStopMinutes(minutes);
+  try { globalThis.localStorage?.setItem(FREEZE_STOP_PREF_KEY, String(value)); } catch (_) { /* non-persistent browser */ }
+  linkWorker?.postMessage({ type: 'config', freezeStopMs: value * 60_000 });
+  store.log('info', value ? `Frozen-screen stop set to ${value} min` : 'Frozen-screen stop disabled');
+  return value;
+}
+
+export function getLinkMode() { return linkMode; }
+
+/** Start the background link once; resolves true if it can run Web Serial. */
+function startLinkWorker() {
+  if (linkReady) return linkReady;
+  linkReady = new Promise(resolve => {
+    if (typeof window === 'undefined' || typeof Worker === 'undefined' || !('serial' in navigator)) { resolve(false); return; }
+    let worker;
+    try {
+      // Carry the page build's ?v= cache-buster so the worker never mixes with stale modules.
+      const url = new URL('./serial-worker.js', import.meta.url);
+      url.search = new URL(import.meta.url).search;
+      worker = new Worker(url, { type: 'module' });
+    } catch (_) { resolve(false); return; }
+    const timer = setTimeout(() => { worker.terminate(); resolve(false); }, 5000);
+    const onFailure = () => { clearTimeout(timer); worker.terminate(); resolve(false); };
+    worker.addEventListener('error', onFailure, { once: true });
+    worker.addEventListener('message', function onReady(event) {
+      if (event.data?.type !== 'ready') return;
+      clearTimeout(timer);
+      worker.removeEventListener('message', onReady);
+      worker.removeEventListener('error', onFailure);
+      if (!event.data.serial) { worker.terminate(); resolve(false); return; }
+      linkWorker = worker;
+      worker.addEventListener('message', handleLinkMessage);
+      worker.addEventListener('error', event => {
+        recordIncident('link-worker-error', 'error', `Background serial link error: ${event.message || 'unknown'}`, { visibility: pageVisibility() });
+      });
+      worker.postMessage({ type: 'config', freezeStopMs: readFreezeStopMinutes() * 60_000 });
+      worker.postMessage({ type: 'poll-interval', ms: pollIntervalMs });
+      resolve(true);
+    });
+  });
+  return linkReady;
+}
+
+function handleLinkMessage(event) {
+  const message = event.data || {};
+  switch (message.type) {
+    case 'ping':
+      linkWorker?.postMessage({ type: 'pong', at: message.at });
+      break;
+    case 'frames':
+      for (const frame of message.frames || []) store.setData(frame);
+      break;
+    case 'state':
+      store.setConnection(message.connection);
+      break;
+    case 'log':
+      store.log(message.level, message.message);
+      break;
+    case 'incident':
+      recordIncident(message.kind, message.severity, message.message, { ...message.details, visibility: pageVisibility() });
+      break;
+    case 'command-sent':
+      store.emit('command-sent', message.json);
+      break;
+    case 'disconnect-reason':
+      store.emit('disconnect-reason', message.reason);
+      break;
+    case 'opened':
+    case 'closed':
+    case 'write-result': {
+      const pending = pendingRequests.get(message.id);
+      if (pending) { pendingRequests.delete(message.id); clearTimeout(pending.timer); pending.resolve(message); }
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+function requestLink(payload, timeoutMs) {
+  return new Promise(resolve => {
+    const id = nextRequestId++;
+    const timer = setTimeout(() => {
+      pendingRequests.delete(id);
+      resolve({ ok: false, error: 'background link did not answer', timedOut: true });
+    }, timeoutMs);
+    pendingRequests.set(id, { resolve, timer });
+    linkWorker.postMessage({ ...payload, id });
+  });
+}
+
+/* ---------- Public API ---------- */
+
+export async function connect() {
+  if (store.connection === 'CONNECTED' || store.connection === 'CONNECTING') return;
+  const useWorker = await startLinkWorker();
+  if (!useWorker) { linkMode = 'inpage'; return connectInPage(); }
+  linkMode = 'worker';
+
+  store.setConnection('CONNECTING');
+  store.log('info', 'Requesting serial port...');
+  recordIncident('serial-request', 'info', 'Operator requested a serial connection.', { visibility: pageVisibility(), link: 'background' });
+
+  let picked;
+  try {
+    // The device picker needs the operator's click, so it runs here; the background link opens it.
+    picked = await navigator.serial.requestPort({ filters: [{ usbVendorId: ARDUINO_VENDOR_ID }] });
+    recordIncident('serial-port-selected', 'info', 'A serial device was selected.', { port: portDescription(picked) });
+  } catch (err) {
+    console.error('[serial] Connect error:', err);
+    store.log('error', `Connection failed: ${err.message}`);
+    recordIncident('serial-connect-failed', 'error', `Serial connection failed: ${err.message}`, { ...errorDetails(err), visibility: pageVisibility() });
+    store.setConnection('DISCONNECTED');
+    return;
+  }
+
+  const result = await requestLink({ type: 'open', info: picked.getInfo?.() || {} }, 20_000);
+  if (!result.ok) {
+    store.log('error', `Connection failed: ${result.error}`);
+    recordIncident('serial-connect-failed', 'error', `Serial connection failed: ${result.error}`, {
+      errorName: result.errorName || 'Error', errorMessage: result.error, port: portDescription(picked), visibility: pageVisibility()
+    });
+    if (store.connection !== 'DISCONNECTED') store.setConnection('DISCONNECTED');
+  }
+}
+
+export async function disconnect(reason = 'manual') {
+  if (linkMode === 'worker' && linkWorker) {
+    await requestLink({ type: 'close', reason }, 15_000);
+    return;
+  }
+  return disconnectInPage(reason);
+}
+
+/**
+ * Send a JSON string to the firmware.
+ * Appends newline terminator automatically.
+ */
+export async function send(jsonStr) {
+  if (store.simulationActive) return handleSimulatedCommand(jsonStr);
+  if (linkMode === 'worker' && linkWorker) {
+    if (store.connection !== 'CONNECTED') {
+      console.warn('[serial] Cannot send — not connected');
+      return false;
+    }
+    const result = await requestLink({ type: 'write', json: jsonStr }, 5000);
+    return !!result.ok;
+  }
+  return sendInPage(jsonStr);
+}
+
+// Start the background link early so it is ready before the operator clicks Connect
+// (the device picker must run within the click's short user-activation window).
+if (typeof window !== 'undefined') void startLinkWorker();
+
 /** Check if Web Serial API is available */
 export function isSerialSupported() {
   return 'serial' in navigator;
@@ -407,12 +542,11 @@ export function getNominalPollIntervalMs() {
 }
 
 export function setPollIntervalMs(ms) {
-  const parsed = parseInt(ms, 10);
-  if (!Number.isFinite(parsed)) return pollIntervalMs;
-  const next = Math.max(POLL_INTERVAL_MIN_MS, Math.min(POLL_INTERVAL_MAX_MS, parsed));
+  const next = clampPollInterval(ms, pollIntervalMs);
   if (next === pollIntervalMs) return pollIntervalMs;
   pollIntervalMs = next;
-  if (store.connection === 'CONNECTED') startPolling();
+  if (linkMode === 'worker') linkWorker?.postMessage({ type: 'poll-interval', ms: pollIntervalMs });
+  else if (store.connection === 'CONNECTED') startPolling();
   store.log('info', `Data polling interval set to ${pollIntervalMs} ms`);
   return pollIntervalMs;
 }
@@ -421,6 +555,7 @@ export function setPollIntervalMs(ms) {
 // Reconnect immediately when a previously-granted device re-appears on the USB bus.
 if (typeof navigator !== 'undefined' && navigator.serial?.addEventListener) {
   navigator.serial.addEventListener('connect', event => {
+    if (linkMode === 'worker') return; // the background link watches the bus itself
     recordIncident('usb-connected', 'info', 'The browser reported that a serial USB device appeared.', {
       port: portDescription(event.target),
       connection: store.connection,
@@ -451,6 +586,7 @@ function pageVisibility() { return typeof document !== 'undefined' ? document.vi
 
 if (typeof window !== 'undefined') {
   window.addEventListener('beforeunload', () => {
+    if (linkMode === 'worker') { linkWorker?.postMessage({ type: 'close', reason: 'manual' }); return; }
     autoReconnect = false;
     cancelReconnect();
     readLoopActive = false;

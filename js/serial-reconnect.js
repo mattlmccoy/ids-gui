@@ -21,6 +21,16 @@ export function nextReconnectDelayMs(attempt) {
   return attempt <= 0 ? 0 : RECONNECT_INTERVAL_MS;
 }
 
+/**
+ * Whether a routine reconnect attempt is worth a persistent incident entry. Every attempt is
+ * ~3 s apart, so logging all of them (2–3 entries each) evicts the 500-entry history in under
+ * half an hour and loses the record of what actually caused the drop. Keep the first few, then
+ * one every 20th (~1 per minute) so a long outage stays visible without flooding the log.
+ */
+export function shouldRecordReconnectAttempt(attempt) {
+  return attempt <= 3 || attempt % 20 === 0;
+}
+
 /** No telemetry for this long while CONNECTED = treat the link as dropped and reconnect. */
 export const STALE_TELEMETRY_MS = 8000;
 
