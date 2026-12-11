@@ -1,154 +1,83 @@
-/* ===== aux-ramp-test.js — Aux heater ramp test: plan, safety stops, metrics =====
-   Pure logic (no DOM, no I/O) for the Commissioning "Aux heater ramp test". R17 has no direct
-   aux-relay command, so the test pins the aux heater target to the test limit:
-     TemperatureMAX = limit, Temperature (fluid) = min(limit, 70), HeaterTemperature = limit.
-   R17 clamps HeaterTemperature to [Temperature, TemperatureMAX] on its 15 s update, so with both
-   ends at the limit the target cannot drift. In Run (heaters start 15 s in, recirculation pump on),
-   the aux relay heats until the aux reading reaches the limit and the watchdog cuts it above.
-   See FIRMWARE_SPEC_R17.md §6. */
+/* ===== aux-ramp-test.js — Aux heater unit test: record the heater's own sensor =====
+   Pure logic for the Commissioning "Aux heater unit test". It never sends commands: R17 can only
+   power the aux heater in Run with the recirculation pump running (FIRMWARE_SPEC_R17.md §6), so
+   for a test without the ink system the operator powers the heater externally (bench supply or
+   separate relay) and marks when it goes ON and OFF. The recorder reads the aux heater sensor,
+   which R17 keeps updating while stopped, and reports how the heater and its sensor respond. */
 
 import { readTemperature } from './heater-check.js';
 
-export const RAMP_DEFAULTS = {
-  overshootLimitC: 5,          // abort if the aux reading goes this far above the limit
-  noRiseWindowMs: 60_000,      // relay ON this long with less than minRiseC of rise = not heating / not tracking
-  minRiseC: 1,
-  relayStartGraceMs: 45_000,   // after Run is seen: R17's 15 s heater delay + margin
-  reachBandC: 0.5,             // "at the limit" = within this of it
-  holdMs: 60_000,              // observe cycling at the limit this long, then finish
-  timeoutMs: 10 * 60_000,
-  maxSamples: 3000
-};
+const MAX_SAMPLES = 5000;
 
-export const RAMP_SETPOINT_KEYS = ['TemperatureMAX_SETPOINT', 'Temperature_SETPOINT', 'HeaterTemperature_SETPOINT'];
-
-/** Validate and build the setpoint commands, plus what to restore afterwards. */
-export function planAuxRamp(current = {}, limitC) {
-  const errors = [];
-  const limit = Number(limitC);
-  const aux = readTemperature(current.AUXHeaterTemperature_STATE);
-  const fluid = readTemperature(current.FluidTemperature_STATE);
-  if (!Number.isInteger(limit) || limit < 20 || limit > 100) errors.push('Test limit must be a whole number from 20 to 100 °C.');
-  if (aux.fault || aux.value === null) errors.push('The aux heater reading is 999 or missing. Fix the sensor before heating: it is the aux heater\'s only over-temperature cutoff.');
-  if (fluid.fault || fluid.value === null) errors.push('The fluid reading is 999 or missing.');
-  if (aux.value !== null && Number.isFinite(limit) && limit < aux.value + 3) errors.push(`Test limit must be at least 3 °C above the current aux reading (${aux.value} °C).`);
-  const fluidTarget = Math.min(limit, 70); // GUI allowlist caps Temperature_SETPOINT at 70
-  const restore = {};
-  for (const key of RAMP_SETPOINT_KEYS) if (current[key] !== undefined && current[key] !== '') restore[key] = String(current[key]);
-  return {
-    ok: errors.length === 0,
-    errors,
-    limit,
-    commands: [
-      { TemperatureMAX_SETPOINT: String(limit) },
-      { Temperature_SETPOINT: String(fluidTarget) },
-      { HeaterTemperature_SETPOINT: String(limit) }
-    ],
-    restore,
-    runWasOn: Number(current.Run_MODE) === 1
-  };
-}
-
-/** Feed one telemetry sample per frame; returns the current verdict. */
-export function createRampMonitor(limit, options = {}) {
-  const o = { ...RAMP_DEFAULTS, ...options };
+export function createHeaterRecorder({ alarmLimitC } = {}) {
+  const limit = Number(alarmLimitC);
   const samples = [];
-  let startedAt = null;
-  let runSeenAt = null;
-  let firstOnAt = null;
-  let onSince = null;
-  let onStartReading = null;
-  let firstRiseAt = null;
-  let reachedAt = null;
-  let lastRelay = null;
-  let cyclesAtLimit = 0;
-  let relayOnAboveLimit = 0;
-  let outcome = null; // { status: 'done' | 'aborted', reason }
-
-  const metrics = () => {
-    const readings = samples.filter(s => s.aux !== null).map(s => s.aux);
-    const baseline = samples.filter(s => firstOnAt === null || s.at < firstOnAt).map(s => s.aux).filter(v => v !== null);
-    const startAux = readings[0] ?? null;
-    const peak = readings.length ? Math.max(...readings) : null;
-    const riseSample = firstRiseAt !== null ? samples.find(s => s.at === firstRiseAt) : null;
-    const reachSample = reachedAt !== null ? samples.find(s => s.at === reachedAt) : null;
-    const ratePerMin = riseSample && reachSample && reachSample.at > riseSample.at
-      ? ((reachSample.aux - riseSample.aux) / ((reachSample.at - riseSample.at) / 60_000)) : null;
-    return {
-      limit,
-      startAux,
-      startFluid: samples[0]?.fluid ?? null,
-      endFluid: samples.at(-1)?.fluid ?? null,
-      peak,
-      overshootC: peak !== null ? peak - limit : null,
-      responseDelayS: firstOnAt !== null && firstRiseAt !== null ? (firstRiseAt - firstOnAt) / 1000 : null,
-      heatingRateCPerMin: ratePerMin,
-      timeToLimitS: firstOnAt !== null && reachedAt !== null ? (reachedAt - firstOnAt) / 1000 : null,
-      cyclesAtLimit,
-      relayOnAboveLimitSamples: relayOnAboveLimit,
-      baselineNoiseC: baseline.length >= 3 ? stdev(baseline) : null,
-      durationS: startedAt !== null && samples.length ? (samples.at(-1).at - startedAt) / 1000 : 0
-    };
-  };
-
-  const finish = (status, reason) => { if (!outcome) outcome = { status, reason }; };
+  const marks = []; // { at, kind: 'on' | 'off' }
 
   return {
     update(frame, at = Date.now()) {
-      if (outcome) return this.state();
       const aux = readTemperature(frame.AUXHeaterTemperature_STATE);
       const fluid = readTemperature(frame.FluidTemperature_STATE);
-      const relay = Number(frame.AUXHeaterSSR_STATE) === 1 ? 1 : Number(frame.AUXHeaterSSR_STATE) === 0 ? 0 : null;
-      const run = Number(frame.Run_MODE) === 1 ? 1 : Number(frame.Run_MODE) === 0 ? 0 : null;
-      if (startedAt === null) startedAt = at;
-      if (samples.length < o.maxSamples) {
-        samples.push({ at, aux: aux.value, fluid: fluid.value, relay, run, heaterSetpoint: Number(frame.HeaterTemperature_SETPOINT) || null });
+      if (samples.length < MAX_SAMPLES) {
+        samples.push({ at, aux: aux.value, auxFault: aux.fault, fluid: fluid.value, relay: Number(frame.AUXHeaterSSR_STATE) === 1 ? 1 : 0, run: Number(frame.Run_MODE) === 1 ? 1 : 0 });
       }
-
-      if (aux.fault) return finish('aborted', 'The aux heater reading went to 999. Heating stopped.'), this.state();
-      if (fluid.fault) return finish('aborted', 'The fluid reading went to 999. Heating stopped.'), this.state();
-      if (run === 1 && runSeenAt === null) runSeenAt = at;
-      if (run === 0 && runSeenAt !== null) return finish('aborted', 'Run turned off during the test.'), this.state();
-      if (aux.value !== null && aux.value > limit + o.overshootLimitC) {
-        return finish('aborted', `The aux reading reached ${aux.value} °C, more than ${o.overshootLimitC} °C over the ${limit} °C limit. Heating stopped.`), this.state();
-      }
-      if (at - startedAt > o.timeoutMs) return finish('aborted', `Timed out after ${Math.round(o.timeoutMs / 60_000)} min without finishing.`), this.state();
-
-      if (relay === 1) {
-        if (firstOnAt === null) firstOnAt = at;
-        if (lastRelay !== 1) { onSince = at; onStartReading = aux.value; }
-        if (aux.value !== null && aux.value > limit + 1) relayOnAboveLimit += 1;
-        if (reachedAt !== null && lastRelay === 0) cyclesAtLimit += 1;
-      } else if (relay === 0) {
-        onSince = null;
-      }
-      lastRelay = relay ?? lastRelay;
-
-      const firstReading = samples.find(s => s.aux !== null)?.aux;
-      if (firstOnAt !== null && firstRiseAt === null && aux.value !== null && firstReading !== undefined && aux.value >= firstReading + o.minRiseC) firstRiseAt = at;
-      if (reachedAt === null && aux.value !== null && aux.value >= limit - o.reachBandC) reachedAt = at;
-
-      if (firstOnAt === null && runSeenAt !== null && at - runSeenAt > o.relayStartGraceMs) {
-        return finish('aborted', 'The aux relay never switched ON. Check that the recirculation pump runs in Run and that the aux heater is wired to the aux relay.'), this.state();
-      }
-      if (onSince !== null && reachedAt === null && at - onSince >= o.noRiseWindowMs && aux.value !== null && onStartReading !== null && aux.value - onStartReading < o.minRiseC) {
-        return finish('aborted', `The aux relay was ON for ${Math.round((at - onSince) / 1000)} s but the aux reading rose less than ${o.minRiseC} °C. Either the heater is not heating or the sensor is not on the heater. Heating stopped.`), this.state();
-      }
-      if (reachedAt !== null && at - reachedAt >= o.holdMs) finish('done', `Reached the ${limit} °C limit and held it for ${Math.round(o.holdMs / 1000)} s.`);
       return this.state();
     },
-    abort(reason) { finish('aborted', reason); return this.state(); },
+    mark(kind, at = Date.now()) {
+      if (kind === 'on' || kind === 'off') marks.push({ at, kind });
+      return this.state();
+    },
     state() {
-      const phase = outcome ? outcome.status
-        : reachedAt !== null ? 'holding'
-          : firstOnAt !== null ? 'heating'
-            : runSeenAt !== null ? 'waiting-for-relay' : 'starting';
-      return { phase, outcome, metrics: metrics(), samples };
+      const last = samples.at(-1) || null;
+      const alerts = [];
+      if (last?.auxFault) alerts.push('The aux heater sensor reads 999 (disconnected or out of range). Cut heater power.');
+      if (last?.aux !== null && last?.aux !== undefined && Number.isFinite(limit) && last.aux >= limit) {
+        alerts.push(`The aux heater sensor reads ${last.aux.toFixed(1)} °C, at or above your ${limit} °C alarm limit. Cut heater power now.`);
+      }
+      if (last?.run === 1) alerts.push('Run is on: R17 may also be switching the aux heater relay. Stop Run for a heater-only test.');
+      return { samples, marks, alerts, heaterOn: marks.at(-1)?.kind === 'on', metrics: heaterMetrics(samples, marks, limit) };
     }
   };
 }
 
-function stdev(values) {
-  const mean = values.reduce((sum, v) => sum + v, 0) / values.length;
-  return Math.sqrt(values.reduce((sum, v) => sum + (v - mean) ** 2, 0) / values.length);
+/** Response of the heater's own sensor around the operator's ON/OFF marks. */
+export function heaterMetrics(samples, marks, limit = NaN) {
+  const valid = samples.filter(s => s.aux !== null);
+  const firstOn = marks.find(m => m.kind === 'on');
+  const firstOff = firstOn ? marks.find(m => m.kind === 'off' && m.at > firstOn.at) : null;
+  const before = firstOn ? valid.filter(s => s.at <= firstOn.at) : valid;
+  const baselineReadings = before.slice(-20).map(s => s.aux);
+  const baseline = baselineReadings.length ? mean(baselineReadings) : null;
+  const heating = firstOn ? valid.filter(s => s.at >= firstOn.at && (!firstOff || s.at <= firstOff.at)) : [];
+  const riseSample = baseline === null ? null : heating.find(s => s.aux >= baseline + 1);
+  const afterOff = firstOff ? valid.filter(s => s.at >= firstOff.at) : [];
+  const offReading = afterOff[0]?.aux ?? null;
+  const peakSample = firstOn ? valid.filter(s => s.at >= firstOn.at).reduce((best, s) => (!best || s.aux > best.aux ? s : best), null) : null;
+  const coolWindow = peakSample ? afterOff.filter(s => s.at >= peakSample.at && s.at <= peakSample.at + 120_000) : [];
+  return {
+    baselineC: baseline,
+    baselineNoiseC: baselineReadings.length >= 3 ? stdev(baselineReadings) : null,
+    responseDelayS: firstOn && riseSample ? (riseSample.at - firstOn.at) / 1000 : null,
+    heatingRateCPerMin: slopePerMin(riseSample ? heating.filter(s => s.at >= riseSample.at) : []),
+    peakC: peakSample?.aux ?? null,
+    riseC: peakSample && baseline !== null ? peakSample.aux - baseline : null,
+    overshootAfterOffC: offReading !== null && peakSample && peakSample.at >= firstOff.at ? peakSample.aux - offReading : (offReading !== null ? 0 : null),
+    coolingRateCPerMin: slopePerMin(coolWindow),
+    reachedAlarmLimit: Number.isFinite(limit) && valid.some(s => s.aux >= limit),
+    durationS: samples.length ? (samples.at(-1).at - samples[0].at) / 1000 : 0
+  };
 }
+
+function slopePerMin(points) {
+  if (points.length < 3) return null;
+  const t0 = points[0].at;
+  const xs = points.map(p => (p.at - t0) / 60_000);
+  const ys = points.map(p => p.aux);
+  const mx = mean(xs);
+  const my = mean(ys);
+  const den = xs.reduce((sum, x) => sum + (x - mx) ** 2, 0);
+  return den ? xs.reduce((sum, x, i) => sum + (x - mx) * (ys[i] - my), 0) / den : null;
+}
+
+function mean(values) { return values.reduce((sum, v) => sum + v, 0) / values.length; }
+function stdev(values) { const m = mean(values); return Math.sqrt(values.reduce((sum, v) => sum + (v - m) ** 2, 0) / values.length); }

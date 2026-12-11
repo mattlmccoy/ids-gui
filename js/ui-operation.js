@@ -4,6 +4,7 @@ import store from './state.js';
 import { connect as serialConnect, disconnect as serialDisconnect, getFreezeStopMinutes, setFreezeStopMinutes, getLinkMode } from './serial.js';
 import { FREEZE_STOP_MINUTE_OPTIONS } from './serial-link.js';
 import { TEMPERATURE_ROLES, temperatureRole } from './temperature-roles.js';
+import { initTempControl } from './ui-temp-control.js';
 import { send } from './transport.js';
 import { flashSentButton } from './utils.js';
 import { decodeAlarmStatus, isActiveError } from './errors.js';
@@ -76,6 +77,7 @@ export function initOperationTab() {
   const panel = document.getElementById('panel-operation');
   panel.innerHTML = buildHTML();
   bindEvents();
+  initTempControl(document.getElementById('temp-control-root'));
   initNominalSetpoints();
   store.on('data', updateDisplay);
   store.on('connection', updateConnectionUI);
@@ -238,6 +240,8 @@ function buildHTML() {
             ${modeHelpHTML()}
           </div>
         </div>
+
+        <div id="temp-control-root" class="mb-3"></div>
 
         <!-- Quick Setpoints (elevated) -->
         <div class="dash-card accent-purple mb-3">

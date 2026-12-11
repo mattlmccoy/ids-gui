@@ -7,6 +7,7 @@
 
 import { shouldAutoReconnect, nextReconnectDelayMs, isTelemetryStale, STALE_TELEMETRY_MS, shouldRecordReconnectAttempt } from './serial-reconnect.js';
 import { allModesOffCommands } from './mode-control.js';
+import { createTempController, CONTROL_PERIOD_MS } from './temp-control.js';
 import {
   ARDUINO_VENDOR_ID, BAUD_RATE, LINK_PROBE_TIMEOUT_MS, PAGE_PING_INTERVAL_MS,
   DEFAULT_FREEZE_STOP_MINUTES, createFrameParser, matchGrantedPort, assessPageResponsiveness
@@ -39,6 +40,8 @@ let freezeStopSent = false;
 let freezeStopMs = DEFAULT_FREEZE_STOP_MINUTES * 60_000;
 let framesHeldWhileFrozen = 0;
 let latestHeldFrame = null;
+let latestData = {};        // merged telemetry, kept even while the page is frozen
+let tempController = null;  // fluid temperature PI controller (js/temp-control.js) when enabled
 
 const post = message => self.postMessage(message);
 const log = (level, message) => post({ type: 'log', level, message });
@@ -88,6 +91,7 @@ async function readLoop() {
 
 function onFrames(frames) {
   lastFrameAt = Date.now();
+  for (const frame of frames) Object.assign(latestData, frame);
   frameWaiters.splice(0).forEach(resolve => resolve(true));
   if (pageFrozen) {
     // Don't pile thousands of frames into a frozen page's message queue; hand over the latest
@@ -394,6 +398,44 @@ function notePageReply() {
   lastPageReplyAt = now;
 }
 
+/* ---------- Fluid temperature control ---------- */
+
+async function sendCommands(commands) {
+  for (const command of commands) {
+    const json = JSON.stringify(command);
+    try {
+      await writeRaw(json);
+      if (!pageFrozen) post({ type: 'command-sent', json });
+    } catch (err) {
+      incident('serial-write-error', 'error', `Temperature control write failed: ${err.message}`, errorDetails(err));
+      return;
+    }
+  }
+}
+
+async function setTempControl(config) {
+  const wasOn = !!tempController;
+  if (config?.enabled) {
+    tempController = createTempController(config);
+    if (!wasOn) log('info', `Fluid temperature control ON: target ${tempController.config.targetC} °C, max heater ${tempController.config.maxC} °C`);
+    return;
+  }
+  if (wasOn && connection === 'CONNECTED' && writer) await sendCommands(tempController.releaseCommands());
+  if (wasOn) log('info', 'Fluid temperature control OFF: R17 controls the heater again');
+  tempController = null;
+}
+
+setInterval(async () => {
+  if (!tempController) return;
+  if (connection !== 'CONNECTED' || !writer) {
+    post({ type: 'temp-control-status', status: { state: 'idle', message: 'Waiting for the controller connection.', targetC: tempController.config.targetC, maxC: tempController.config.maxC } });
+    return;
+  }
+  const { commands, status } = tempController.step(latestData, Date.now());
+  await sendCommands(commands);
+  if (!pageFrozen) post({ type: 'temp-control-status', status });
+}, CONTROL_PERIOD_MS);
+
 /* ---------- Messages from the page ---------- */
 
 self.addEventListener('message', async event => {
@@ -420,6 +462,9 @@ self.addEventListener('message', async event => {
       break;
     case 'config':
       if (Number.isFinite(message.freezeStopMs)) freezeStopMs = Math.max(0, message.freezeStopMs);
+      break;
+    case 'temp-control':
+      await setTempControl(message.config);
       break;
     default:
       break;

@@ -12,9 +12,11 @@ import {
   ARDUINO_VENDOR_ID, BAUD_RATE, BUFFER_MAX, LINK_PROBE_TIMEOUT_MS,
   createFrameParser, clampPollInterval, normalizeFreezeStopMinutes
 } from './serial-link.js';
+import { normalizeTempControlConfig } from './temp-control.js';
 
 const NOMINAL_POLL_INTERVAL_MS = 1000;
 const FREEZE_STOP_PREF_KEY = 'ids.linkFreezeStopMinutes';
+const TEMP_CONTROL_KEY = 'ids.tempControl.v1';
 
 let port = null;
 let reader = null;
@@ -382,6 +384,19 @@ export function setFreezeStopMinutes(minutes) {
 
 export function getLinkMode() { return linkMode; }
 
+/* Fluid temperature control runs in the background link; settings persist in this browser. */
+export function getTempControlConfig() {
+  try { return normalizeTempControlConfig(JSON.parse(globalThis.localStorage?.getItem(TEMP_CONTROL_KEY) || '{}')); }
+  catch (_) { return normalizeTempControlConfig({}); }
+}
+
+export function setTempControlConfig(config) {
+  const normalized = normalizeTempControlConfig(config);
+  try { globalThis.localStorage?.setItem(TEMP_CONTROL_KEY, JSON.stringify(normalized)); } catch (_) { /* non-persistent browser */ }
+  linkWorker?.postMessage({ type: 'temp-control', config: normalized });
+  return normalized;
+}
+
 /** Start the background link once; resolves true if it can run Web Serial. */
 function startLinkWorker() {
   if (linkReady) return linkReady;
@@ -410,6 +425,7 @@ function startLinkWorker() {
       });
       worker.postMessage({ type: 'config', freezeStopMs: readFreezeStopMinutes() * 60_000 });
       worker.postMessage({ type: 'poll-interval', ms: pollIntervalMs });
+      worker.postMessage({ type: 'temp-control', config: getTempControlConfig() });
       resolve(true);
     });
   });
@@ -439,6 +455,9 @@ function handleLinkMessage(event) {
       break;
     case 'disconnect-reason':
       store.emit('disconnect-reason', message.reason);
+      break;
+    case 'temp-control-status':
+      store.emit('temp-control', message.status);
       break;
     case 'opened':
     case 'closed':

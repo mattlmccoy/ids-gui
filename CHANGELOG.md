@@ -3,6 +3,25 @@
 All notable changes to this project are documented in this file. The most recent entries are
 also shown in-app via the header **What's new** dropdown (see `js/changelog.js`).
 
+## 2026-12-11 (c)
+
+### Added
+- **Fluid temperature control** (Operation card, `js/temp-control.js`, run by `js/serial-worker.js`).
+  PI control of the fluid thermistor through the aux heater: every 5 s the background link sets
+  `HeaterTemperature_SETPOINT = clamp(target + Kp·e + I, fluid reading, Max)`, rise-limited to
+  10 °C/min with conditional-integration anti-windup, and keeps `Temperature_SETPOINT` at the
+  current fluid reading so R17's 15 s step sees zero error. Max Heater Temp remains R17's hard aux
+  cutoff. Invalid fluid/aux reading → heater target 20 °C. Turning it off restores
+  `Temperature_SETPOINT` to the operator target. Simulated plant (20 s sensor lag): overshoot
+  0.5 °C vs 3.2 °C for R17 alone, settled ±0.1 °C. Settings persist per browser.
+
+### Changed
+- The aux heater ramp test is now a **heater-only unit test** (`createHeaterRecorder`): it never
+  starts Run or sends setpoints (R17 only powers the aux heater in Run with the recirculation pump
+  running). The operator powers the heater externally and marks ON/OFF; it records the aux sensor and
+  reports baseline noise, response delay, heating rate, peak, rise after OFF and cooling rate, with
+  an alarm-limit warning.
+
 ## 2026-12-11 (b)
 
 ### Added

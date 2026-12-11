@@ -3,6 +3,15 @@
 
 export const CHANGELOG = [
   {
+    version: '2026-12-11c',
+    title: 'Smooth fluid temperature control',
+    items: [
+      'New Fluid temperature control card on Operation: a PI controller in the background link sets the aux heater target from the fluid thermistor every 5 s, rising at most 10 °C/min and never above Max heater, instead of R17 jumping straight to Max Heater Temp.',
+      'It keeps running if the screen freezes. If a reading goes invalid it holds the heater target at 20 °C; turning it off hands control back to R17 at your fluid target.',
+      'The aux heater ramp test is now a heater-only unit test: it never starts Run or changes setpoints. Power the heater yourself, mark Heater ON/OFF, and it records the heater sensor response (delay, heating rate, peak, cooling) with an alarm limit.'
+    ]
+  },
+  {
     version: '2026-12-11b',
     title: 'Aux heater ramp test and clear temperature labels',
     items: [
