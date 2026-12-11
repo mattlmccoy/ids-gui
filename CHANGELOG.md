@@ -5,6 +5,14 @@ also shown in-app via the header **What's new** dropdown (see `js/changelog.js`)
 
 ## 2026-12-11
 
+### Fixed
+- `FIRMWARE_SPEC_R17.md` §6 rewritten from disassembly of `Do_Read_Sensors`, `Do_Heater_Control` and
+  `Do_Heater_Watchdog`. The main SSR follows `FluidTemperature` vs `Temperature_SETPOINT` (main TC is only
+  the max cutoff); the aux SSR follows `AUXHeaterTemperature` (analog input 2, linear scale) vs
+  `HeaterTemperature_SETPOINT`, which a 15 s outer loop adjusts from the fluid error; the fluid reading
+  prefers a detected fluid thermocouple over the thermistor; a 10 s continuous main-heater-on trip applies
+  when `Heater_SETUP` is 1. Heater check panel wording updated to match.
+
 ### Added
 - **Heater check** panel on Commissioning (read-only, `js/heater-check.js` + `js/ui-heater-check.js`).
   Shows raw heater readings even for GUI-muted heaters, a baseline/Δ view to identify which input

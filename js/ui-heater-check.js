@@ -49,12 +49,19 @@ function shell() {
         <div class="col-xl-7"><div id="heater-check-findings"></div></div>
       </div>
       <div id="heater-check-log" class="mt-3"></div>
-      <details class="mt-3 small"><summary>How to test</summary><ol class="mt-2 mb-0">
-        <li><strong>Which input is which sensor:</strong> with Run off, click <em>Mark baseline</em>, then warm one sensor by hand or heat gun (or unplug it, it reads 999). The live table highlights which reading moved.</li>
-        <li><strong>Which relay feeds the new heater:</strong> in Run (heaters start 15 s after Run), set Heater Temp above the heater reading. Check the new heater actually draws current while its relay reads ON.</li>
-        <li><strong>What the relay follows:</strong> let it cycle on and off several times. The findings name the sensor whose reading crosses its setpoint at every switch.</li>
-        <li><strong>Fluid outer loop:</strong> with the fluid below Temperature setpoint, leave it running. Heater-setpoint changes the GUI did not send are listed; none means R17 does not adjust the heater from the fluid reading.</li>
-      </ol></details>
+      <details class="mt-3 small"><summary>How R17 controls the heaters, and how to test</summary>
+        <ul class="mt-2 mb-2">
+          <li><strong>Main relay:</strong> ON while the fluid reading is below the Temperature setpoint; the main heater thermocouple is only the max-temperature cutoff (999 = open always cuts it off).</li>
+          <li><strong>Aux relay:</strong> ON while the aux heater reading is below the Heater Temperature setpoint. Every 15 s, while the fluid is steady, R17 adds (fluid setpoint − fluid reading) to the Heater Temperature setpoint, kept between the fluid setpoint and the max.</li>
+          <li><strong>Fluid reading:</strong> the fluid thermocouple if one is detected, otherwise the thermistor (see FluidThermocouple / FluidThermistor below; they are detected, not settings).</li>
+          <li>Both relays are only driven in Run, 15 s after start, with the recirculation pump running, and each is cut off above the max temperature.</li>
+        </ul>
+        <ol class="mb-0">
+          <li><strong>Which input is which sensor:</strong> with Run off, click <em>Mark baseline</em>, then warm one sensor (or unplug it). The live table highlights which reading moved.</li>
+          <li><strong>Aux heater test:</strong> set Temperature MAX to a safe cap for the heater, set the fluid Temperature setpoint a few degrees above the fluid reading, then Run. The aux relay should switch ON and the aux reading should rise.</li>
+          <li><strong>Confirm:</strong> let it cycle several times. The findings should say the aux relay follows the aux heater reading against the Heater Temperature setpoint, and list the setpoint changes R17 makes on its own.</li>
+        </ol>
+      </details>
     </div>
   </div>`;
 }
@@ -117,7 +124,7 @@ function renderFindings(snap) {
   }).join('');
   const unprompted = unpromptedSetpointChanges(snap.setpointChanges);
   const outerLoop = unprompted.length
-    ? `<div class="alert alert-warning py-2 small mb-0"><strong>Heater setpoint changed ${unprompted.length} time${unprompted.length === 1 ? '' : 's'} without a GUI command.</strong> That suggests the controller adjusts it from the fluid reading. Latest: ${unprompted.at(-1).from} → ${unprompted.at(-1).to} °C with fluid at ${unprompted.at(-1).fluid ?? '—'} °C (setpoint ${unprompted.at(-1).fluidSetpoint ?? '—'} °C).</div>`
+    ? `<div class="alert alert-warning py-2 small mb-0"><strong>Heater setpoint changed ${unprompted.length} time${unprompted.length === 1 ? '' : 's'} without a GUI command.</strong> Expected while heating: R17 adds the fluid error to it every 15 s while the fluid is steady. Latest: ${unprompted.at(-1).from} → ${unprompted.at(-1).to} °C with fluid at ${unprompted.at(-1).fluid ?? '—'} °C (setpoint ${unprompted.at(-1).fluidSetpoint ?? '—'} °C).</div>`
     : `<div class="small text-muted">No heater-setpoint changes without a GUI command in ${minutes} min of log${snap.setpointChanges.length ? ` (${snap.setpointChanges.length} commanded)` : ''}.</div>`;
   return `${relayHtml}<div class="small fw-semibold mb-1">Fluid outer loop</div>${outerLoop}`;
 }

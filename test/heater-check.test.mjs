@@ -88,11 +88,15 @@ test('also recognizes a relay that follows the fluid sensor (e.g. after a firmwa
   assert.equal(result.best.key, 'FluidTemperature_STATE');
 });
 
-test('diagnosis explains the HTC case: main input 999 blocks the main relay; aux input live', async () => {
+test('diagnosis follows disassembled R17: HTC blocks only the main relay; fluid source comes from the SETUP flags', async () => {
   const { heaterDiagnosis } = await import('../js/heater-check.js');
-  const findings = heaterDiagnosis({ MainHeaterTemperature_STATE: '999', AUXHeaterTemperature_STATE: '41.5', FluidTemperature_STATE: '28' });
-  assert.equal(findings[0].level, 'danger');
-  assert.match(findings[0].text, /HTC/);
-  assert.match(findings[1].text, /aux input/);
+  const htc = heaterDiagnosis({ MainHeaterTemperature_STATE: '999', AUXHeaterTemperature_STATE: '41', FluidTemperature_STATE: '28', FluidThermistor_SETUP: '1', FluidThermocouple_SETUP: '0' });
+  assert.match(htc[0].text, /HTC/);
+  assert.match(htc[0].text, /does not block the aux heater/);
+  assert.match(htc[1].text, /from the thermistor/);
+  const tcWins = heaterDiagnosis({ MainHeaterTemperature_STATE: '999', AUXHeaterTemperature_STATE: '41', FluidTemperature_STATE: '28', FluidThermistor_SETUP: '1', FluidThermocouple_SETUP: '1' });
+  assert.match(tcWins[1].text, /fluid thermocouple input, not the thermistor/);
+  const auxDead = heaterDiagnosis({ MainHeaterTemperature_STATE: '50', AUXHeaterTemperature_STATE: '999', FluidTemperature_STATE: '28' });
+  assert.match(auxDead[0].text, /aux heater stays OFF/);
   assert.deepEqual(heaterDiagnosis({ MainHeaterTemperature_STATE: '55', AUXHeaterTemperature_STATE: '40', FluidTemperature_STATE: '30' }), []);
 });

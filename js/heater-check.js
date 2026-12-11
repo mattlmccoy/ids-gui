@@ -1,8 +1,9 @@
 /* ===== heater-check.js — Which sensor is each heater relay actually following? =====
    Pure logic (no DOM) behind the Commissioning "Heater check" panel. It watches telemetry only and
-   never sends commands. Decoded R17 (FIRMWARE_SPEC_R17.md §6) says the main relay is bang-bang on the
-   main heater thermocouple vs HeaterTemperature_SETPOINT and the fluid sensor only raises an error;
-   this log lets the machine confirm or contradict that. */
+   never sends commands. Disassembled R17 (FIRMWARE_SPEC_R17.md §6): the main relay is ON while the
+   fluid reading is below Temperature_SETPOINT (main heater thermocouple only as the max cutoff); the
+   aux relay is ON while the aux heater reading is below HeaterTemperature_SETPOINT, which R17 itself
+   nudges every 15 s from the fluid error. This log lets the machine confirm that. */
 
 export const HEATER_SENSORS = [
   { key: 'FluidTemperature_STATE', label: 'Fluid temperature', setpointKey: 'Temperature_SETPOINT' },
@@ -193,8 +194,7 @@ function median(values) {
 }
 
 /**
- * Plain-language findings from the current readings, using the decoded R17 rules (§6): HTC is raised
- * only for the main heater thermocouple input, and 999 on that input keeps the main relay off.
+ * Plain-language findings from the current readings, using the disassembled R17 rules (§6).
  */
 export function heaterDiagnosis(current = {}) {
   const findings = [];
@@ -203,19 +203,27 @@ export function heaterDiagnosis(current = {}) {
   const fluid = readTemperature(current.FluidTemperature_STATE);
   if (main.fault) {
     findings.push({
-      level: 'danger',
-      text: 'Main heater thermocouple input reads 999 (open or invalid). This is the HTC error. R17 compares this input with the heater setpoint, and 999 is always above it (and above the max cutoff), so the main heater relay stays OFF: whatever heater is wired to the main relay cannot heat. Muting only hides the alarm.'
+      level: 'warning',
+      text: 'Main heater thermocouple input reads 999 (open). This is the HTC alarm. R17 forces the main heater relay OFF while this input reads above the max temperature, which 999 always is, so a heater wired to the main relay cannot heat. If the main heater is not installed, this alarm is expected and muting it is reasonable; it does not block the aux heater.'
     });
-    if (aux.value !== null) {
-      findings.push({
-        level: 'warning',
-        text: `The aux heater thermocouple input has a valid reading (${aux.value.toFixed(1)} °C). If that is the new heater's thermocouple, it is wired to the aux input, but R17 regulates the main relay from the main input. In the decoded R17 the aux input is only used as an over-temperature cutoff.`
-      });
-    }
   } else if (main.value === null) {
     findings.push({ level: 'secondary', text: 'No main heater thermocouple reading yet.' });
   }
-  if (fluid.fault) findings.push({ level: 'danger', text: 'Fluid temperature reads 999 (FLUID_TC_ERROR): check the fluid sensor and which one FluidThermistor_SETUP / FluidThermocouple_SETUP select.' });
-  if (Number(current.Heater_SETUP) === 0) findings.push({ level: 'secondary', text: 'Heater_SETUP is 0: R17 skips the heater-fault trip, but the main relay logic is unchanged.' });
+  if (aux.fault) {
+    findings.push({ level: 'danger', text: 'Aux heater temperature reads 999 (its analog input is below range or disconnected). R17 switches the aux relay from this reading, so the aux heater stays OFF.' });
+  }
+  const tcDetected = Number(current.FluidThermocouple_SETUP) === 1;
+  const thermistorDetected = Number(current.FluidThermistor_SETUP) === 1;
+  if (current.FluidThermocouple_SETUP !== undefined || current.FluidThermistor_SETUP !== undefined) {
+    if (tcDetected) {
+      findings.push({ level: 'info', text: `Fluid temperature is coming from the fluid thermocouple input, not the thermistor: R17 uses a detected fluid thermocouple first.${thermistorDetected ? ' The thermistor is also detected but ignored.' : ''} Leave the fluid thermocouple input empty to use the thermistor.` });
+    } else if (thermistorDetected) {
+      findings.push({ level: 'info', text: 'Fluid temperature is coming from the thermistor (no fluid thermocouple detected).' });
+    }
+  }
+  if (fluid.fault) findings.push({ level: 'danger', text: 'Fluid temperature reads 999 (FLUID_TC_ERROR): neither a fluid thermocouple nor the thermistor is giving a valid reading, so the main relay logic and the 15 s heater-setpoint adjustment have no fluid temperature.' });
+  if (Number(current.Heater_SETUP) === 1 && !main.fault) {
+    findings.push({ level: 'secondary', text: 'Heater_SETUP is 1: R17 stops Run with HEATER_ERROR if the main heater relay stays ON for 10 s straight.' });
+  }
   return findings;
 }

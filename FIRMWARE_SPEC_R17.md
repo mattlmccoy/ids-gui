@@ -157,11 +157,11 @@ a small channel index, not a PinName). ✅ for the channel indices; ❓ for whic
 | `serviceRecirculationPump` @`0x24001bac` | speedPump PWM | **3** | `speedPump::initHardware` |
 | `drainPump` @`0x24001a30` | speedPump PWM | **2** ⚠️ | `speedPump::initHardware` — same index as flushPump; likely a different PWM bank/expander, **verify** |
 | `vacuumSensor` @`0x24001e30` | ADS1115 ADC | **0** | field[+0]=0 |
-| `fluidThermistor` @`0x24001a58` | ADS1115 ADC | **1** | field[+0]=1 |
+| `fluidThermistor` @`0x24001a58` | `analogInput` | **1** | field[+0]=1; linear `T = raw*0.003400 − 25.24` (`0x8040c74`, constants `0x8040d50`) |
 | `mainHeaterThermocouple` @`0x24001ae8` | MAX31855 | **0** | field[+0]=0 |
 | `fluidThermocouple` @`0x24001a5c` | MAX31855 | **1** | field[+0]=1 |
-| `auxHeaterThermocouple` @`0x240019ec` | MAX31855 | **2** | field[+0]=2 |
-| `i2cHeaterThermocouple` @`0x24001a90` | I2C TC | **0** | field[+4]=0 |
+| `auxHeaterThermocouple` @`0x240019ec` | **`analogInput`** (not a TC chip) | **2** | field[+0]=2; linear `T = (raw − 8150)·19/450 + 17`, `<0 → 999` (`0x8040c22`, constants `0x8040da0`) |
+| `i2cHeaterThermocouple` @`0x24001a90` | `sensorADCInput` (I2C) | **0** | field[+4]=0; **fallback for `MainHeaterTemperature`** when the main TC reads 999: `T = raw*0.02980 − 192.98`, used if > 1 (`0x8040cce`) |
 
 **Expander digital outputs** (channel written to object field[+4]):
 
@@ -284,22 +284,37 @@ before trusting either the old audit or this correction; the code says ~5 s.
 
 ## 6. Heater / thermocouple logic
 
-- **Read** — `Do_Read_Sensors` (`0x8040ba0`) writes the **999 (0x3e7) sentinel** on a thermocouple read
-  fault (`movw #0x3e7` at `0x8040c16`, `0x8040c5a`, `0x8040cce`, `0x8040d24`, `0x8040d42`). ✅
-- **On/off control** — `Do_Heater_Control` (`0x8041694`), only reached ≥15 s after Run (§4.2). If `Run_MODE==0`
-  it forces `mainHeaterSSR=0`, `auxHeaterSSR=0` and returns. Otherwise it commands `mainHeaterSSR` from
-  `MainHeaterTemperature` vs `HeaterTemperature_SETPOINT` (bang-bang, `0x80416cc`). ✅
+> **Corrected 2026-12-11** by disassembling `Do_Read_Sensors`, `Do_Heater_Control` and
+> `Do_Heater_Watchdog` from the R17 ELF (`arm-none-eabi-objdump` 7-2017q4). The earlier version of this
+> section said the main relay followed the main heater TC vs `HeaterTemperature_SETPOINT` and that the
+> fluid sensor and aux relay were unused; **that was wrong.**
+
+- **Read** — `Do_Read_Sensors` (`0x8040ba0`), every `thermocoupleTimer` (500 ms):
+  - `MainHeaterTemperature = mainHeaterThermocouple.read()`; `≤ 1 → 999` (`0x8040c00`–`0x8040c20`).
+  - `AUXHeaterTemperature` = **analog input 2**, linear `(raw − 8150)·19/450 + 17`; `< 0 → 999` (`0x8040c22`–`0x8040c5e`).
+  - Fluid: `fluidThermocouple.read()` and thermistor (analog 1, `raw*0.003400 − 25.24`). The `_SETUP` flags are
+    **auto-detected every read**, not settings: `FluidThermocouple_SETUP = (TC > 1 && !NaN)`,
+    `FluidThermistor_SETUP = (thermistor > 1 && !NaN)` (`0x8040c8c`–`0x8040cbc`).
+  - `FluidTemperature` = **thermocouple if detected, else thermistor if detected, else 999** (`0x8040cbe`–`0x8040d46`).
+  - If `MainHeaterTemperature == 999`, try the I2C heater TC (`raw*0.02980 − 192.98`) and use it if > 1 (`0x8040ccc`–`0x8040d14`).
+- **Control** — `Do_Heater_Control` (`0x8041694`), reached ≥15 s after Run (§4.2):
+  1. If the recirculation pump object's field[+4] is 0 → `mainHeaterSSR = 0`, `auxHeaterSSR = 0`, return (`0x8041696`–`0x80416b4`).
+  2. `Do_BoundsCheck()`.
+  3. **Aux:** `auxHeaterSSR = (HeaterTemperature_SETPOINT > AUXHeaterTemperature)` (`0x80416bc`–`0x80416d2`).
+  4. **Main:** `mainHeaterSSR = (Temperature_SETPOINT > FluidTemperature && TemperatureMAX_SETPOINT > MainHeaterTemperature)`
+     (`0x80416d6`–`0x80416ee`, else branch `0x804177e`). The main TC is only a max cutoff here.
+  5. **Outer loop:** when `temperatureSampleTimer` (15 s) is ready: `err = Temperature_SETPOINT − FluidTemperature`,
+     `FluidTemperature_OLD = FluidTemperature`, reset timer. Then if `|FluidTemperature_OLD − FluidTemperature| < 0.5`:
+     `HeaterTemperature_SETPOINT += err`, clamped to `[Temperature_SETPOINT, TemperatureMAX_SETPOINT]`
+     (`0x80416f2`–`0x8041776`). ⚠️ `err` lives in callee-saved `s16` and is only assigned on the 15 s tick; on other
+     passes with steady fluid the add uses whatever `s16` holds (uninitialized local in the source). Observe live.
 - **Safety** — `Do_Heater_Watchdog` (`0x80415b0`):
-  - **Over-temp cutoff:** if `MainHeaterTemperature > TemperatureMAX_SETPOINT` → `mainHeaterSSR=0`; same test
-    on `AUXHeaterTemperature` → `auxHeaterSSR=0` (`0x80415be`, `0x80415d0`). ✅
-  - **Heater-fault trip:** if a heater is on AND `mainHeaterTimer` (10 s) ready AND `MainHeaterTemperature != 999`
-    AND `Heater_SETUP==1` → `Run_MODE=0` and `ErrorCode_STATE |= HEATER_ERROR (0x1000)` (`0x8041616`–`0x8041622`).
-    (Interpretable as a "heater failed to reach temperature within 10 s" runaway guard.) ✅
-  - **HTC sentinel → error bit:** `if (MainHeaterTemperature == 999) ErrorCode_STATE |= HEATER_TC_ERROR
-    (0x2000 = 8192); else clear` (`0x8041638`–`0x804164a`). **This is the HTC / `999 °C` / error-bit-8192
-    fault** the GUI documents. ✅
-  - **Fluid TC sentinel:** `if (FluidTemperature == 999) ErrorCode_STATE |= FLUID_TC_ERROR (0x4000); else
-    clear` (`0x804164e`–`0x804165a`). ✅
+  - `TemperatureMAX < MainHeaterTemperature → mainHeaterSSR = 0`; `TemperatureMAX < AUXHeaterTemperature → auxHeaterSSR = 0`.
+  - `Run_MODE == 0 → both SSRs 0`.
+  - **Main-on trip:** if `mainHeaterSSR` is ON and `mainHeaterTimer` (10 s, reset whenever the main SSR is OFF) is ready and
+    `MainHeaterTemperature != 999` and `Heater_SETUP == 1` → `Run_MODE = 0`, `ErrorCode |= HEATER_ERROR` (`0x80415f2`–`0x8041622`).
+    i.e. the main heater may not stay on 10 s continuously. Not applied to the aux heater.
+  - `HEATER_TC_ERROR` (HTC, 8192) set iff `MainHeaterTemperature == 999`; `FLUID_TC_ERROR` iff `FluidTemperature == 999`.
 
 ---
 
@@ -374,8 +389,8 @@ the `0x64` speed constant.
 | `Do_Vacuum_Control` | `0x8040dc4` | vacuum regulator/pump from `Vacuum_SETPOINT` gated by Weir OVF |
 | `Do_Pump_Control` | `0x8040e6c` | recirc/input/drain pumps + drainValve from `Flow_SETPOINT`+floats |
 | `Do_Read_Sensors` | `0x8040ba0` | temps/pressure/vacuum reads; 999 sentinel on TC fault |
-| `Do_Heater_Control` | `0x8041694` | SSR bang-bang vs `HeaterTemperature_SETPOINT` |
-| `Do_Heater_Watchdog` | `0x80415b0` | over-temp cutoff, heater-fault trip, HTC/Fluid 999 → error bits (§6) |
+| `Do_Heater_Control` | `0x8041694` | main SSR: fluid vs `Temperature_SETPOINT` (main TC = max cutoff); aux SSR: aux temp vs `HeaterTemperature_SETPOINT`; 15 s outer loop on `HeaterTemperature_SETPOINT` (§6) |
+| `Do_Heater_Watchdog` | `0x80415b0` | per-heater max cutoff, Run-off → SSRs off, 10 s main-on trip (`Heater_SETUP`), HTC/Fluid 999 → error bits (§6) |
 | `Do_Float_Watchdog` | `0x8040ed0` | float-state error logic |
 | `Do_BoundsCheck` | `0x804150c` | setpoint clamps |
 | `Do_Handshake` | `0x8040e3c` | 45 s LAN watchdog → `Run_MODE=0` (§8) |
