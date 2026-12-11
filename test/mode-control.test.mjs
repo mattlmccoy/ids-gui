@@ -30,3 +30,14 @@ test('readback and compact countdown formatting are deterministic', () => {
   assert.equal(formatCountdown(61000), '1:01');
   assert.equal(formatCountdown(-1), '0:00');
 });
+
+test('Stop & Drain waits for Run OFF, vacuum pump OFF, and the full R17 wind-down', async () => {
+  const { stopDrainPhase, STOP_DRAIN_SETTLE_MS } = await import('../js/mode-control.js');
+  const t0 = 1_000_000;
+  assert.equal(stopDrainPhase({ Run_MODE: '1', VacuumPump_STATE: '1' }, NaN, t0), 'stopping');
+  assert.equal(stopDrainPhase({}, NaN, t0), 'stopping'); // no readback yet
+  assert.equal(stopDrainPhase({ Run_MODE: '0', VacuumPump_STATE: '1' }, t0, t0 + STOP_DRAIN_SETTLE_MS), 'settling');
+  assert.equal(stopDrainPhase({ Run_MODE: '0', VacuumPump_STATE: '0' }, t0, t0 + STOP_DRAIN_SETTLE_MS - 1), 'settling');
+  assert.equal(stopDrainPhase({ Run_MODE: '0', VacuumPump_STATE: '0' }, t0, t0 + STOP_DRAIN_SETTLE_MS), 'ready');
+  assert.equal(stopDrainPhase({ Run_MODE: '0' }, t0, t0 + STOP_DRAIN_SETTLE_MS), 'ready'); // pump not reported
+});

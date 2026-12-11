@@ -3,6 +3,15 @@
 All notable changes to this project are documented in this file. The most recent entries are
 also shown in-app via the header **What's new** dropdown (see `js/changelog.js`).
 
+## 2026-12-11
+
+### Added
+- **Stop & Drain** button on Operation. Sends `Run_MODE` OFF, waits until Run and the vacuum pump
+  read back OFF and 15 s have passed since the confirmed stop (covering R17's ~5 s and ~14 s
+  shutdown timers), then requests `Drain_MODE` ON through the normal confirmed-mode path (so the
+  Drain GUI auto-off still applies). Clicking it again, Run, All Modes Off, Drain OFF, or a lost
+  connection cancels it; if the stop is not confirmed within 60 s, Drain is not started.
+
 ## 2026-12-10
 
 ### Fixed

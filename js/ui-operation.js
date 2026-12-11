@@ -13,7 +13,8 @@ import { FLOATS, getFloatDisplayState, formatFloatState } from './float-state.js
 import {
   MODE_DEFINITIONS, MAINTENANCE_MODE_KEYS, activeMaintenanceMode,
   GUI_AUTO_OFF_DEFAULTS, GUI_AUTO_OFF_OPTIONS, allModesOffCommands,
-  formatCountdown, modeReadbackMatches, normalizeAutoOffSeconds
+  formatCountdown, modeReadbackMatches, normalizeAutoOffSeconds,
+  stopDrainPhase, STOP_DRAIN_SETTLE_MS, STOP_DRAIN_TIMEOUT_MS
 } from './mode-control.js';
 import { downloadDiagnosticBundle } from './diagnostics.js';
 import { syncExperienceControls } from './experience-mode.js';
@@ -96,6 +97,7 @@ export function initOperationTab() {
 const pendingModes = new Map();
 const autoOffTimers = new Map();
 const guiAutoOffArmed = new Set();
+let stopDrainSequence = null; // active Stop & Drain run, see startStopAndDrain()
 let countdownTimer = null;
 let countdownPurpose = '';
 let lastRunReadback = null;
@@ -193,6 +195,9 @@ function buildHTML() {
               </button>
               <button class="btn-control btn-stop" id="btn-stop" disabled>
                 <i class="bi bi-stop-fill me-1"></i>Stop Run
+              </button>
+              <button class="btn-control btn-stop" id="btn-stop-drain" disabled title="Stop Run, wait for the controller to finish its wind-down, then turn Drain on">
+                <i class="bi bi-droplet-half me-1"></i>Stop &amp; Drain
               </button>
               <button class="btn-control btn-all-off" id="btn-all-off" disabled>
                 <i class="bi bi-power me-1"></i>All Modes Off
@@ -468,8 +473,10 @@ function bindEvents() {
       setModeStatusMessage(`Run blocked: ${MODE_DEFINITIONS[maintenance].label} is active. Turn it off and wait for controller confirmation first.`);
       return;
     }
+    if (stopDrainSequence) cancelStopAndDrain('Stop & Drain canceled because Run was requested.');
     if (await CONFIRMATIONS.run()) requestMode('Run_MODE', 1, 'Run requested');
   });
+  document.getElementById('btn-stop-drain').addEventListener('click', startStopAndDrain);
   document.getElementById('btn-stop').addEventListener('click', async () => {
     if (await CONFIRMATIONS.stop()) requestMode('Run_MODE', 0, 'Run stop requested; maintenance modes are unchanged');
   });
@@ -495,7 +502,10 @@ function bindEvents() {
     if (!maintenanceModeAllowed('Drain_MODE')) return;
     if (await CONFIRMATIONS.drainOn()) requestMode('Drain_MODE', 1, 'Drain requested');
   });
-  document.getElementById('btn-drain-off').addEventListener('click', () => requestMode('Drain_MODE', 0, 'Drain stop requested'));
+  document.getElementById('btn-drain-off').addEventListener('click', () => {
+    if (stopDrainSequence) cancelStopAndDrain('Stop & Drain canceled; Drain was not started.');
+    requestMode('Drain_MODE', 0, 'Drain stop requested');
+  });
 
   const sendAllBtn = document.getElementById('btn-config-send-all');
   if (sendAllBtn) {
@@ -878,6 +888,9 @@ function updateConnectionUI(state) {
   document.querySelectorAll('.btn-send-sp').forEach(btn => btn.disabled = !connected);
   syncSendAllButton();
   applyModeInterlocks();
+  if (!connected && stopDrainSequence) {
+    cancelStopAndDrain('Connection lost during Stop & Drain; Drain was not started. Verify the machine locally.');
+  }
   if (!connected && autoOffTimers.size) {
     cancelAllAutoOffTimers();
     guiAutoOffArmed.clear();
@@ -928,6 +941,121 @@ function applyModeInterlocks(data = null) {
   if (runButton) runButton.disabled = !connected || Boolean(active) || Boolean(pendingMaintenance) || pendingModes.has('Run_MODE');
   const stopButton = document.getElementById('btn-stop');
   if (stopButton) stopButton.disabled = !connected || pendingModes.has('Run_MODE');
+  syncStopDrainButton(connected, source);
+}
+
+/* ---------- Stop & Drain ---------- */
+
+function syncStopDrainButton(connected = store.connection === 'CONNECTED' || store.simulationActive, data = store.data || {}) {
+  const button = document.getElementById('btn-stop-drain');
+  if (!button) return;
+  if (stopDrainSequence) {
+    button.disabled = !connected;
+    button.innerHTML = '<i class="bi bi-x-circle me-1"></i>Cancel Stop &amp; Drain';
+    return;
+  }
+  button.innerHTML = '<i class="bi bi-droplet-half me-1"></i>Stop &amp; Drain';
+  const blocking = activeMaintenanceMode(data);
+  button.disabled = !connected || Boolean(blocking) || pendingModes.has('Drain_MODE');
+}
+
+async function startStopAndDrain() {
+  if (stopDrainSequence) {
+    cancelStopAndDrain('Stop & Drain canceled by the operator. Run stays off; Drain was not started.');
+    return;
+  }
+  const blocking = activeMaintenanceMode(store.data);
+  if (blocking) {
+    setModeStatusMessage(`Stop & Drain blocked: ${MODE_DEFINITIONS[blocking].label} is active. Turn it OFF and wait for its readback first.`);
+    return;
+  }
+  const ok = await confirm('Stop and drain',
+    '<p class="mb-1"><strong>This sends Run OFF, waits for the controller to confirm the stop and finish its wind-down (about 15 s), then turns Drain ON.</strong></p>' +
+    '<p class="mb-1">Drain runs the drain pump and opens manifold valves 1 and 2. R17 commands the separate drain valve OFF.</p>' +
+    '<p class="text-warning mb-0">Confirm the physical route and waste container before proceeding, and stay at the machine. Click the button again to cancel before Drain starts.</p>',
+    'Stop and drain', 'btn-warning');
+  if (!ok) return;
+
+  const sequence = { cancelled: false, startedAt: Date.now(), stopConfirmedAt: NaN, failure: '', abort: null };
+  stopDrainSequence = sequence;
+  syncStopDrainButton();
+  store.log('command', 'Stop & Drain started');
+  try {
+    if (isRunModeActive() || pendingModes.has('Run_MODE')) {
+      if (!await requestMode('Run_MODE', 0, 'Stop & Drain: Run stop requested')) throw new Error('Run OFF could not be sent');
+    }
+    if (sequence.cancelled) return;
+    setModeStatusMessage('Stop & Drain: waiting for the controller to confirm Run OFF…');
+    const ready = await waitForStopDrainReady(sequence);
+    if (sequence.cancelled) return;
+    if (!ready) throw new Error(sequence.failure || 'the stop was not confirmed in time');
+    const nowBlocking = activeMaintenanceMode(store.data, 'Drain_MODE');
+    if (nowBlocking) throw new Error(`${MODE_DEFINITIONS[nowBlocking].label} became active`);
+    stopDrainSequence = null;
+    syncStopDrainButton();
+    if (!await requestMode('Drain_MODE', 1, 'Stop & Drain: wind-down complete, Drain requested')) throw new Error('Drain ON could not be sent');
+    store.log('command', 'Stop & Drain: Drain started after confirmed stop');
+  } catch (err) {
+    if (stopDrainSequence === sequence) stopDrainSequence = null;
+    if (countdownPurpose === 'stop-drain') stopCompactCountdown();
+    syncStopDrainButton();
+    if (!sequence.cancelled) {
+      setModeStatusMessage(`Stop & Drain halted: ${err.message}. Drain was not started; verify the machine locally.`);
+      store.log('warning', `Stop & Drain halted: ${err.message}`);
+    }
+  }
+}
+
+function waitForStopDrainReady(sequence) {
+  return new Promise(resolve => {
+    let off = null;
+    let ticker = null;
+    let done = false;
+    const finish = value => {
+      if (done) return;
+      done = true;
+      off?.();
+      clearInterval(ticker);
+      resolve(value);
+    };
+    const check = () => {
+      if (sequence.cancelled) return finish(false);
+      const now = Date.now();
+      const runOff = Number(store.data?.Run_MODE) === 0 && !pendingModes.has('Run_MODE');
+      if (runOff && !Number.isFinite(sequence.stopConfirmedAt)) {
+        sequence.stopConfirmedAt = now;
+        startCompactCountdown('Wind-down before Drain', STOP_DRAIN_SETTLE_MS / 1000, 'stop-drain');
+        setModeStatusMessage('Stop & Drain: Run is confirmed off. Waiting for the controller wind-down before starting Drain…');
+      }
+      if (!runOff && !pendingModes.has('Run_MODE') && isRunModeActive() && now - sequence.startedAt > 9000) {
+        sequence.failure = 'Run did not read back OFF';
+        return finish(false);
+      }
+      if (stopDrainPhase(store.data, sequence.stopConfirmedAt, now) === 'ready') return finish(true);
+      if (now - sequence.startedAt > STOP_DRAIN_TIMEOUT_MS) {
+        sequence.failure = Number.isFinite(sequence.stopConfirmedAt)
+          ? 'the vacuum pump did not read back OFF within 60 s'
+          : 'Run OFF was not confirmed within 60 s';
+        return finish(false);
+      }
+    };
+    sequence.abort = () => finish(false);
+    off = store.on('data', check);
+    ticker = setInterval(check, 500);
+    check();
+  });
+}
+
+function cancelStopAndDrain(message) {
+  const sequence = stopDrainSequence;
+  if (!sequence) return;
+  sequence.cancelled = true;
+  stopDrainSequence = null;
+  sequence.abort?.();
+  if (countdownPurpose === 'stop-drain') stopCompactCountdown();
+  setModeStatusMessage(message);
+  store.log('warning', message);
+  syncStopDrainButton();
 }
 
 function applyModeButtons(modeKey, data = null) {
@@ -1009,6 +1137,7 @@ async function commandAllModesOff() {
     '<p><strong>This sends OFF for Run, Purge, Flush, and Drain.</strong></p><p class="mb-0">Stay at the machine until every controller readback confirms OFF. This is a controlled shutdown command, not an emergency stop.</p>',
     'Command all OFF', 'btn-danger');
   if (!ok) return;
+  if (stopDrainSequence) cancelStopAndDrain('Stop & Drain canceled by All Modes Off.');
   cancelAllAutoOffTimers();
   guiAutoOffArmed.clear();
   for (const command of allModesOffCommands()) {

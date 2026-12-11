@@ -32,6 +32,23 @@ export const MODE_DEFINITIONS = {
   }
 };
 
+/**
+ * Stop & Drain: after Run_MODE=0, R17 winds down (vacuum pump off after ~5 s, drain-pump wind-down
+ * gated by a 14 s timer). Drain is only started once Run and the vacuum pump read back OFF and this
+ * long has passed since Run OFF was confirmed.
+ */
+export const STOP_DRAIN_SETTLE_MS = 15_000;
+/** Give up (and do not start Drain) if the wind-down is not confirmed within this time. */
+export const STOP_DRAIN_TIMEOUT_MS = 60_000;
+
+/** 'stopping' until Run reads OFF, then 'settling' until the wind-down is over, then 'ready'. */
+export function stopDrainPhase(data, stopConfirmedAt, now, settleMs = STOP_DRAIN_SETTLE_MS) {
+  if (Number(data?.Run_MODE) !== 0 || data?.Run_MODE === undefined) return 'stopping';
+  if (!Number.isFinite(stopConfirmedAt)) return 'settling';
+  if (data?.VacuumPump_STATE !== undefined && Number(data.VacuumPump_STATE) !== 0) return 'settling';
+  return now - stopConfirmedAt >= settleMs ? 'ready' : 'settling';
+}
+
 export function allModesOffCommands() {
   return MODE_KEYS.map(key => JSON.stringify({ [key]: '0' }));
 }

@@ -3,6 +3,14 @@
 
 export const CHANGELOG = [
   {
+    version: '2026-12-11',
+    title: 'Stop & Drain',
+    items: [
+      'New Stop & Drain button on Operation: sends Run OFF, waits for the controller to confirm the stop and finish its wind-down (Run and vacuum pump read back OFF, then 15 s), and only then turns Drain ON.',
+      'Click it again to cancel before Drain starts. Run, All Modes Off, Drain OFF, or a lost connection also cancel it; Drain is never started if the stop is not confirmed within 60 s.'
+    ]
+  },
+  {
     version: '2026-12-10',
     title: 'A frozen screen no longer shuts the IDS down',
     items: [
