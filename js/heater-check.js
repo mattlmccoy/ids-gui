@@ -216,7 +216,7 @@ export function heaterDiagnosis(current = {}) {
   const thermistorDetected = Number(current.FluidThermistor_SETUP) === 1;
   if (current.FluidThermocouple_SETUP !== undefined || current.FluidThermistor_SETUP !== undefined) {
     if (tcDetected) {
-      findings.push({ level: 'info', text: `Fluid temperature is coming from the fluid thermocouple input, not the thermistor: R17 uses a detected fluid thermocouple first.${thermistorDetected ? ' The thermistor is also detected but ignored.' : ''} Leave the fluid thermocouple input empty to use the thermistor.` });
+      findings.push({ level: 'warning', text: `A fluid thermocouple is detected, so R17 is using it as the fluid temperature instead of the thermistor after the printheads.${thermistorDetected ? ' The thermistor is detected but ignored.' : ''} This input is not used on this machine: unplug it so the thermistor controls.` });
     } else if (thermistorDetected) {
       findings.push({ level: 'info', text: 'Fluid temperature is coming from the thermistor (no fluid thermocouple detected).' });
     }

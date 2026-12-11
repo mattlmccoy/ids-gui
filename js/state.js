@@ -37,7 +37,7 @@ class StateStore {
 
     /** Heater visibility flags used for UI/chart/log filtering */
     this.heaterVisibility = {
-      MainHeater: true,
+      MainHeater: false, // large main heater system is not used on this IDS (see temperature-roles.js)
       AuxHeater: true
     };
   }

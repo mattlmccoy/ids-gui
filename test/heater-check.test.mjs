@@ -95,7 +95,8 @@ test('diagnosis follows disassembled R17: HTC blocks only the main relay; fluid 
   assert.match(htc[0].text, /does not block the aux heater/);
   assert.match(htc[1].text, /from the thermistor/);
   const tcWins = heaterDiagnosis({ MainHeaterTemperature_STATE: '999', AUXHeaterTemperature_STATE: '41', FluidTemperature_STATE: '28', FluidThermistor_SETUP: '1', FluidThermocouple_SETUP: '1' });
-  assert.match(tcWins[1].text, /fluid thermocouple input, not the thermistor/);
+  assert.match(tcWins[1].text, /instead of the thermistor after the printheads/);
+  assert.equal(tcWins[1].level, 'warning');
   const auxDead = heaterDiagnosis({ MainHeaterTemperature_STATE: '50', AUXHeaterTemperature_STATE: '999', FluidTemperature_STATE: '28' });
   assert.match(auxDead[0].text, /aux heater stays OFF/);
   assert.deepEqual(heaterDiagnosis({ MainHeaterTemperature_STATE: '55', AUXHeaterTemperature_STATE: '40', FluidTemperature_STATE: '30' }), []);

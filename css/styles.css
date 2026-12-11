@@ -284,6 +284,14 @@ html, body {
   flex-direction: column;
   gap: 0.15rem;
 }
+.kpi-tile .kpi-caption {
+  display: block;
+  font-size: 0.66rem;
+  line-height: 1.2;
+  color: var(--text-muted);
+  margin-top: -0.1rem;
+  cursor: help;
+}
 .kpi-tile .kpi-label {
   font-size: 0.7rem;
   font-weight: 600;

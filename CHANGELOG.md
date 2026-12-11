@@ -3,6 +3,23 @@
 All notable changes to this project are documented in this file. The most recent entries are
 also shown in-app via the header **What's new** dropdown (see `js/changelog.js`).
 
+## 2026-12-11 (b)
+
+### Added
+- **Aux heater ramp test** in Commissioning → Heater check (`js/aux-ramp-test.js`). Pins
+  `TemperatureMAX`, `Temperature` and `HeaterTemperature` setpoints to a test limit (R17's clamp then
+  holds the aux heater target there), starts Run if needed, charts aux reading/relay/fluid, and
+  reports response delay, heating rate, time to limit, overshoot, cycling and baseline noise. Stops
+  heating (Run OFF) if the relay is on 60 s with < 1 °C rise, the reading exceeds the limit by 5 °C,
+  any reading is 999, Run drops, or time runs out; restores the previous setpoints.
+- `js/temperature-roles.js`: one description of every temperature reading and setpoint, used on
+  Operation tiles and setpoint tooltips, Live I/O, Settings and Heater check.
+
+### Changed
+- Main heater system and fluid thermocouple input are labeled as not used on this machine; the main
+  heater now defaults to not installed. Quick Setpoints include Max Heater Temp next to the fluid
+  target; Heater Temp is labeled auto-adjusted.
+
 ## 2026-12-11
 
 ### Fixed

@@ -2,6 +2,7 @@
 
 import store from './state.js';
 import { humanizeKey, unitForKey } from './utils.js';
+import { temperatureRole } from './temperature-roles.js';
 import { FLOATS, formatFloatState } from './float-state.js';
 
 const FLOAT_KEYS = new Set(FLOATS.map(f => f.key));
@@ -143,7 +144,9 @@ function updateMonitor(data) {
       const display = FLOAT_KEYS.has(key)
         ? `${formatFloatState(key, data[key])} <span class="text-muted">(raw ${data[key]})</span>`
         : `${data[key]}${unitForKey(key)}`;
-      rows.push(`<tr><td>${humanizeKey(key)}</td><td>${key}</td><td>${display}</td></tr>`);
+      const role = temperatureRole(key);
+      const label = role ? `${role.name}<div class="text-muted" style="font-size:0.72rem">${role.purpose}</div>` : humanizeKey(key);
+      rows.push(`<tr class="${role?.unused ? 'text-muted' : ''}"><td>${label}</td><td>${key}</td><td>${display}</td></tr>`);
     }
     tbody.innerHTML = rows.join('');
     const badge = document.getElementById(`mon-count-${cat.id}`);

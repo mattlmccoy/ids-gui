@@ -276,9 +276,11 @@ before trusting either the old audit or this correction; the code says ~5 s.
   enables `vacuumPump`. ✅ (matches audit Run step 3).
 - **Flow:** `Flow_SETPOINT` is a **recirculation-pump PWM drive**, not a measured flow (`recirculationPump`
   speed set from it in `Do_Pump_Control`). The R17 rename recommendation in the audit stands. ✅
-- `Do_BoundsCheck` (`0x804150c`) is called before heater control / heater watchdog to clamp setpoints
-  (e.g. `HeaterTemperature_SETPOINT` clamped between `Temperature_SETPOINT` and `TemperatureMAX_SETPOINT`,
-  seen in `Do_Heater_Control` `0x8041762`–`0x8041776`). ✅
+- `Do_BoundsCheck` (`0x804150c`, disassembled 2026-12-11) only caps out-of-range values: `Vacuum` and `Flow`
+  `>100 → 100`; `Temperature_SETPOINT >100 → 55`; `TemperatureMAX_SETPOINT >110 → 99`; `PressureMAX >20 → 20`;
+  input/recirc/flush/service-recirc pump speeds `>100 → 99`; `BulkSupplyTimeout >500 → 99` (stored into
+  `ServiceRecirculationPumpSpeed`, an apparent firmware bug). **It does not touch `HeaterTemperature_SETPOINT`.**
+  That is only clamped to `[Temperature_SETPOINT, TemperatureMAX_SETPOINT]` inside the §6 outer-loop update.
 
 ---
 
@@ -306,8 +308,10 @@ before trusting either the old audit or this correction; the code says ~5 s.
   5. **Outer loop:** when `temperatureSampleTimer` (15 s) is ready: `err = Temperature_SETPOINT − FluidTemperature`,
      `FluidTemperature_OLD = FluidTemperature`, reset timer. Then if `|FluidTemperature_OLD − FluidTemperature| < 0.5`:
      `HeaterTemperature_SETPOINT += err`, clamped to `[Temperature_SETPOINT, TemperatureMAX_SETPOINT]`
-     (`0x80416f2`–`0x8041776`). ⚠️ `err` lives in callee-saved `s16` and is only assigned on the 15 s tick; on other
-     passes with steady fluid the add uses whatever `s16` holds (uninitialized local in the source). Observe live.
+     (`0x80416f2`–`0x8041776`). On the 15 s tick `OLD` was just set to the current reading, so the steadiness test
+     always passes: **every 15 s, `HeaterTemperature_SETPOINT += (Temperature_SETPOINT − FluidTemperature)`, then clamp.**
+     ⚠️ `err` lives in callee-saved `s16` and is only assigned on the tick; on other passes with steady fluid the add
+     uses the caller's `s16` (uninitialized local in the source, likely 0). Observe live.
 - **Safety** — `Do_Heater_Watchdog` (`0x80415b0`):
   - `TemperatureMAX < MainHeaterTemperature → mainHeaterSSR = 0`; `TemperatureMAX < AUXHeaterTemperature → auxHeaterSSR = 0`.
   - `Run_MODE == 0 → both SSRs 0`.

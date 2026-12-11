@@ -3,6 +3,7 @@
 import store from './state.js';
 import { connect as serialConnect, disconnect as serialDisconnect, getFreezeStopMinutes, setFreezeStopMinutes, getLinkMode } from './serial.js';
 import { FREEZE_STOP_MINUTE_OPTIONS } from './serial-link.js';
+import { TEMPERATURE_ROLES, temperatureRole } from './temperature-roles.js';
 import { send } from './transport.js';
 import { flashSentButton } from './utils.js';
 import { decodeAlarmStatus, isActiveError } from './errors.js';
@@ -28,17 +29,18 @@ import { isMirror } from './transport.js';
 const SETPOINTS = [
   { key: 'Vacuum_SETPOINT',    label: 'Vacuum',         min: 0, max: 100, step: 1, unit: '%' },
   { key: 'Flow_SETPOINT',      label: 'Recirc Drive (Flow)',   min: 0, max: 100, step: 1, unit: '%' },
-  { key: 'Temperature_SETPOINT', label: 'Fluid Temp',   min: 0, max: 70,  step: 1, unit: '\u00B0C' },
-  { key: 'TemperatureMAX_SETPOINT', label: 'Max Heater', min: 20, max: 100, step: 1, unit: '\u00B0C' },
+  { key: 'Temperature_SETPOINT', label: 'Fluid Temp target', min: 0, max: 70,  step: 1, unit: '\u00B0C' },
+  { key: 'TemperatureMAX_SETPOINT', label: 'Max Heater Temp', min: 20, max: 100, step: 1, unit: '\u00B0C' },
   { key: 'InputPumpSpeed_SETPOINT', label: 'Input Pump', min: 0, max: 100, step: 1, unit: '%' },
   { key: 'FlushPumpSpeed_SETPOINT', label: 'Flush Pump', min: 0, max: 100, step: 1, unit: '%' },
   { key: 'DrainPumpSpeed_SETPOINT', label: 'Drain Pump', min: 0, max: 100, step: 1, unit: '%' },
   { key: 'ServiceRecirculationPumpSpeed_SETPOINT', label: 'Svc Recirc', min: 0, max: 100, step: 1, unit: '%' },
-  { key: 'HeaterTemperature_SETPOINT', label: 'Heater Temp', min: 20, max: 100, step: 1, unit: '\u00B0C' },
+  { key: 'HeaterTemperature_SETPOINT', label: 'Heater Temp (auto-adjusted)', min: 20, max: 100, step: 1, unit: '\u00B0C' },
   { key: 'PressureMAX_SETPOINT', label: 'Max Pressure', min: 0, max: 100, step: 1, unit: 'psi' },
   { key: 'BulkSupplyTimeout_SETPOINT', label: 'Bulk Timeout', min: 0, max: 3600, step: 1, unit: 's' },
 ];
-const QUICK_SETPOINT_KEYS = new Set(['Vacuum_SETPOINT', 'Flow_SETPOINT', 'Temperature_SETPOINT']);
+// Fluid temperature control: set the fluid target and the heater limit; R17 adjusts Heater Temp itself.
+const QUICK_SETPOINT_KEYS = new Set(['Vacuum_SETPOINT', 'Flow_SETPOINT', 'Temperature_SETPOINT', 'TemperatureMAX_SETPOINT']);
 
 const nominalSetpoints = {};
 const setpointHistory = {};
@@ -62,8 +64,8 @@ const VALVES = [
 ];
 
 const HEATERS = [
-  { name: 'MainHeater', key: 'MainHeaterSSR_STATE', tempKey: 'MainHeaterTemperature_STATE', label: 'Main SSR', kpiId: 'kpi-main-heater' },
-  { name: 'AuxHeater', key: 'AUXHeaterSSR_STATE', tempKey: 'AUXHeaterTemperature_STATE', label: 'Aux SSR', kpiId: 'kpi-aux-heater' },
+  { name: 'MainHeater', key: 'MainHeaterSSR_STATE', tempKey: 'MainHeaterTemperature_STATE', label: 'Main relay (not used)', kpiId: 'kpi-main-heater' },
+  { name: 'AuxHeater', key: 'AUXHeaterSSR_STATE', tempKey: 'AUXHeaterTemperature_STATE', label: 'Aux heater relay', kpiId: 'kpi-aux-heater' },
 ];
 
 let configLoaded = false;
@@ -112,17 +114,20 @@ function buildHTML() {
     <div class="kpi-grid mb-3">
       <div class="kpi-tile" id="kpi-tile-fluid">
         <span class="kpi-label">Fluid Temp</span>
+        <span class="kpi-caption" title="${TEMPERATURE_ROLES.FluidTemperature_STATE.purpose}">${TEMPERATURE_ROLES.FluidTemperature_STATE.short}</span>
         <span class="kpi-value" id="kpi-fluid-temp" style="color:var(--accent-blue)">--</span>
         <span class="kpi-unit">\u00B0C</span>
         ${tachometerHTML('fluid', 'Measured', '0 to 70 °C', 'var(--accent-blue)')}
       </div>
       <div class="kpi-tile" id="kpi-tile-main-heater">
         <span class="kpi-label">Main Heater</span>
+        <span class="kpi-caption" title="${TEMPERATURE_ROLES.MainHeaterTemperature_STATE.purpose}">${TEMPERATURE_ROLES.MainHeaterTemperature_STATE.short}</span>
         <span class="kpi-value" id="kpi-main-heater" style="color:var(--accent-orange)">--</span>
         <span class="kpi-unit">\u00B0C</span>
       </div>
       <div class="kpi-tile" id="kpi-tile-aux-heater">
         <span class="kpi-label">Aux Heater</span>
+        <span class="kpi-caption" title="${TEMPERATURE_ROLES.AUXHeaterTemperature_STATE.purpose}">${TEMPERATURE_ROLES.AUXHeaterTemperature_STATE.short}</span>
         <span class="kpi-value" id="kpi-aux-heater" style="color:var(--accent-amber)">--</span>
         <span class="kpi-unit">\u00B0C</span>
         ${tachometerHTML('aux', 'Measured', '0 to 100 \u00B0C', 'var(--accent-amber)')}
@@ -241,7 +246,7 @@ function buildHTML() {
             <div class="sp-grid">
               ${quickSetpoints.map(sp => `
                 <div class="sp-item">
-                  <label>${sp.label}</label>
+                  <label title="${temperatureRole(sp.key)?.purpose || ''}">${sp.label}${temperatureRole(sp.key) ? ' <i class="bi bi-info-circle text-muted"></i>' : ''}</label>
                   <input type="number" id="input-${sp.key}"
                          min="${sp.min}" max="${sp.max}" step="${sp.step}"
                          placeholder="${sp.min}-${sp.max}">
@@ -267,7 +272,7 @@ function buildHTML() {
             <div class="sp-grid">
               ${otherSetpoints.map(sp => `
                 <div class="sp-item">
-                  <label>${sp.label}</label>
+                  <label title="${temperatureRole(sp.key)?.purpose || ''}">${sp.label}${temperatureRole(sp.key) ? ' <i class="bi bi-info-circle text-muted"></i>' : ''}</label>
                   <input type="number" id="input-${sp.key}"
                          min="${sp.min}" max="${sp.max}" step="${sp.step}"
                          placeholder="${sp.min}-${sp.max}">

@@ -3,6 +3,16 @@
 
 export const CHANGELOG = [
   {
+    version: '2026-12-11b',
+    title: 'Aux heater ramp test and clear temperature labels',
+    items: [
+      'New Aux heater ramp test (Commissioning → Heater check): heats the aux heater to a test limit, charts the aux reading, relay and fluid, and reports response time, heating rate, overshoot and cycling. It stops heating if the reading does not rise, overshoots by 5 °C, reads 999, or times out, and restores your setpoints.',
+      'Every temperature reading and setpoint now says what it is for: the fluid reading is the thermistor after the printheads, the aux heater controls it, and Max Heater Temp caps the heater.',
+      'The main heater system and the fluid thermocouple input are marked as not used on this machine (main heater now defaults to not installed).',
+      'Quick Setpoints now show Fluid Temp target next to Max Heater Temp; Heater Temp is labeled as auto-adjusted by R17.'
+    ]
+  },
+  {
     version: '2026-12-11',
     title: 'Stop & Drain, and Heater check',
     items: [

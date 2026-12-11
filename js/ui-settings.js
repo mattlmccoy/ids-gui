@@ -17,6 +17,7 @@ import { redeemPairCode, getMirrorSession, clearMirrorSession } from './mirror-s
 import { createPairCode } from './pairing.js';
 import { isMirror } from './transport.js';
 import { getHeaterVisibility, setHeaterVisibility } from './heater-visibility.js';
+import { TEMPERATURE_ROLES, UNUSED_HARDWARE_SUMMARY } from './temperature-roles.js';
 import { formatCountdown } from './mode-control.js';
 import { syncExperienceControls } from './experience-mode.js';
 import { getPressureSensingConfig, setPressureSensingConfig } from './pressure-sensing.js';
@@ -35,9 +36,9 @@ const SETTINGS_GROUPS = [
   {
     id: 'temperature', title: 'Temperature Settings', icon: 'bi-thermometer-half',
     params: [
-      { key: 'Temperature_SETPOINT', label: 'Fluid Temp Setpoint', min: 0, max: 70, step: 1, unit: '\u00B0C' },
-      { key: 'TemperatureMAX_SETPOINT', label: 'Max Heater Temp', min: 20, max: 100, step: 1, unit: '\u00B0C' },
-      { key: 'HeaterTemperature_SETPOINT', label: 'Heater Temp Setpoint', min: 20, max: 100, step: 1, unit: '\u00B0C' },
+      { key: 'Temperature_SETPOINT', label: 'Fluid Temp target (thermistor after printheads)', min: 0, max: 70, step: 1, unit: '\u00B0C' },
+      { key: 'TemperatureMAX_SETPOINT', label: 'Max Heater Temp (aux heater cutoff)', min: 20, max: 100, step: 1, unit: '\u00B0C' },
+      { key: 'HeaterTemperature_SETPOINT', label: 'Heater Temp (aux heater target, auto-adjusted by R17 every 15 s)', min: 20, max: 100, step: 1, unit: '\u00B0C' },
     ]
   },
   {
@@ -227,7 +228,7 @@ function buildHTML() {
       <div class="col-xl-4 col-lg-6 experience-advanced">
         <div class="dash-card settings-group mb-3">
           <div class="card-header d-flex justify-content-between align-items-center">
-            <span><i class="bi bi-fire me-1"></i> Installed Heater Channels</span>
+            <span><i class="bi bi-fire me-1"></i> Installed temperature hardware</span>
             <span class="badge text-bg-secondary" id="heater-channel-count">2 installed</span>
           </div>
           <div class="card-body">
@@ -235,12 +236,16 @@ function buildHTML() {
               <input class="form-check-input heater-channel-toggle" type="checkbox" role="switch"
                      id="toggle-main-heater-installed" data-heater="MainHeater">
               <label class="form-check-label" for="toggle-main-heater-installed">Main heater installed</label>
+              <div class="small text-muted">Large heater system: main relay + main heater thermocouple. Not used on this machine (leave off).</div>
             </div>
             <div class="form-check form-switch">
               <input class="form-check-input heater-channel-toggle" type="checkbox" role="switch"
                      id="toggle-aux-heater-installed" data-heater="AuxHeater">
               <label class="form-check-label" for="toggle-aux-heater-installed">AUX heater installed</label>
+              <div class="small text-muted">Small inline heater: aux relay + aux heater sensor. This is what controls the fluid temperature.</div>
             </div>
+            <div class="small mt-2"><strong>Fluid temperature sensor:</strong> ${TEMPERATURE_ROLES.FluidTemperature_STATE.purpose} The fluid thermocouple input is not used: keep it empty, because R17 reads a plugged-in fluid thermocouple instead of the thermistor.</div>
+            <div class="small text-muted mt-1">${UNUSED_HARDWARE_SUMMARY}</div>
             <div class="alert alert-warning small mt-3 mb-0 py-2">
               Mark an unplugged input as not installed to hide its readbacks and trends. An HTC alert is ignored only when live telemetry identifies that unused input as the source. This does not disable heater power or firmware control.
             </div>
