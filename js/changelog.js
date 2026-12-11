@@ -4,8 +4,11 @@
 export const CHANGELOG = [
   {
     version: '2026-12-11',
-    title: 'Stop & Drain',
+    title: 'Stop & Drain, and Heater check',
     items: [
+      'New Heater check panel on Commissioning (read-only): raw heater readings even when muted, a log of every heater relay switch with all temperatures, and an automatic finding of which sensor each relay follows.',
+      'It explains the HTC error in plain terms: with the main heater thermocouple input at 999, R17 keeps the main heater relay off, so that heater cannot heat.',
+      'It flags heater-setpoint changes the GUI did not send, which would mean the controller adjusts the heater from the fluid reading.',
       'New Stop & Drain button on Operation: sends Run OFF, waits for the controller to confirm the stop and finish its wind-down (Run and vacuum pump read back OFF, then 15 s), and only then turns Drain ON.',
       'Click it again to cancel before Drain starts. Run, All Modes Off, Drain OFF, or a lost connection also cancel it; Drain is never started if the stop is not confirmed within 60 s.'
     ]

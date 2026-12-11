@@ -6,6 +6,12 @@ also shown in-app via the header **What's new** dropdown (see `js/changelog.js`)
 ## 2026-12-11
 
 ### Added
+- **Heater check** panel on Commissioning (read-only, `js/heater-check.js` + `js/ui-heater-check.js`).
+  Shows raw heater readings even for GUI-muted heaters, a baseline/Δ view to identify which input
+  each physical sensor is wired to, a log of every heater relay switch with all temperatures and
+  setpoints, and a per-relay finding of which sensor/setpoint pair explains its switching. Flags
+  heater-setpoint changes the GUI did not command (possible fluid outer loop) and explains the HTC
+  case: main heater thermocouple input at 999 keeps the main heater relay off in R17.
 - **Stop & Drain** button on Operation. Sends `Run_MODE` OFF, waits until Run and the vacuum pump
   read back OFF and 15 s have passed since the confirmed stop (covering R17's ~5 s and ~14 s
   shutdown timers), then requests `Drain_MODE` ON through the normal confirmed-mode path (so the

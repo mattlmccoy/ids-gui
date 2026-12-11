@@ -10,6 +10,7 @@ import {
 import { sendRemoteTestAlert } from './notifications.js';
 import { formatCountdown } from './mode-control.js';
 import { shouldSuppressHeaterError } from './heater-visibility.js';
+import { initHeaterCheck } from './ui-heater-check.js';
 
 // A firmware alarm that is being suppressed (attributable to a heater channel the operator
 // marked not-installed) must not block commissioning — mirror the Operation error-card logic.
@@ -98,6 +99,7 @@ export function initValidationTab() {
   if (!panel) return;
   panel.innerHTML = buildShell();
   bindEvents(panel);
+  initHeaterCheck(panel.querySelector('#heater-check-root'));
   store.on('data', data => observeData(panel, data));
   store.on('connection', connection => {
     if (automation.status === 'running' && connection !== 'CONNECTED') stopAutomation('Controller disconnected');
@@ -130,7 +132,7 @@ function delivery(id, label, instruction) {
 }
 
 function buildShell() {
-  return `<div id="validation-root"></div>`;
+  return `<div id="validation-root"></div><div id="heater-check-root" class="mt-4"></div>`;
 }
 
 function bindEvents(panel) {
