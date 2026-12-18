@@ -5,6 +5,7 @@ import { connect as serialConnect, disconnect as serialDisconnect, getFreezeStop
 import { FREEZE_STOP_MINUTE_OPTIONS } from './serial-link.js';
 import { TEMPERATURE_ROLES, temperatureRole } from './temperature-roles.js';
 import { initTempControl } from './ui-temp-control.js';
+import { initRunView } from './ui-run-view.js';
 import { send } from './transport.js';
 import { flashSentButton } from './utils.js';
 import { decodeAlarmStatus, isActiveError } from './errors.js';
@@ -78,6 +79,7 @@ export function initOperationTab() {
   panel.innerHTML = buildHTML();
   bindEvents();
   initTempControl(document.getElementById('temp-control-root'));
+  initRunView(document.getElementById('run-view-root'));
   initNominalSetpoints();
   store.on('data', updateDisplay);
   store.on('connection', updateConnectionUI);
@@ -167,7 +169,7 @@ function buildHTML() {
 
     <div class="row g-3">
       <!-- Left: Controls + Setpoints -->
-      <div class="col-xl-7">
+      <div class="col-xl-7 op-col-controls">
         <!-- System Controls -->
         <div class="dash-card accent-blue mb-3">
           <div class="card-header d-flex align-items-center justify-content-between">
@@ -177,7 +179,7 @@ function buildHTML() {
             </div>
           </div>
           <div class="card-body">
-            <div class="alert alert-info d-flex align-items-center justify-content-between gap-3 flex-wrap py-2 px-3 mb-3" id="operation-remote-access">
+            <div class="alert alert-info run-hide d-flex align-items-center justify-content-between gap-3 flex-wrap py-2 px-3 mb-3" id="operation-remote-access">
               <div>
                 <div class="fw-semibold"><i class="bi bi-broadcast-pin me-1"></i>Remote access</div>
                 <div class="small">Pair another computer to this USB-connected machine, or enter a code to control a different machine.</div>
@@ -237,7 +239,7 @@ function buildHTML() {
               <div class="mode-command-status" id="mode-command-status" role="status">Buttons reflect live controller state.</div>
               <div class="d-flex gap-2 flex-wrap"><button class="btn btn-sm btn-outline-secondary" data-experience-reveal data-show-label="Show advanced controls" data-hide-label="Hide advanced controls"></button><button class="btn btn-sm btn-outline-info" id="btn-open-system-map"><i class="bi bi-diagram-3 me-1"></i>System map & mode guide</button></div>
             </div>
-            ${modeHelpHTML()}
+            <div class="run-hide">${modeHelpHTML()}</div>
           </div>
         </div>
 
@@ -270,7 +272,7 @@ function buildHTML() {
         </div>
 
         <!-- Setpoints (2-column grid) -->
-        <div class="dash-card accent-purple mb-3 experience-advanced">
+        <div class="dash-card accent-purple mb-3 experience-advanced run-hide">
           <div class="card-header"><i class="bi bi-sliders2 me-1"></i> Setpoints</div>
           <div class="card-body">
             <div class="sp-grid">
@@ -298,9 +300,9 @@ function buildHTML() {
       </div>
 
       <!-- Right: Indicators -->
-      <div class="col-xl-5">
+      <div class="col-xl-5 op-col-indicators">
         <!-- Config Files -->
-        <div class="dash-card accent-cyan mb-3 experience-advanced">
+        <div class="dash-card accent-cyan mb-3 experience-advanced run-hide">
           <div class="card-header"><i class="bi bi-file-earmark-text me-1"></i> Config Files</div>
           <div class="card-body">
             <div class="d-flex align-items-center gap-2 flex-wrap">
@@ -325,7 +327,7 @@ function buildHTML() {
           </div>
         </div>
         <!-- Heaters -->
-        <div class="dash-card accent-amber mb-3 experience-advanced">
+        <div class="dash-card accent-amber mb-3 experience-advanced run-hide">
           <div class="card-header"><i class="bi bi-fire me-1"></i> Heaters</div>
           <div class="card-body" style="padding:0.5rem 1rem">
             ${HEATERS.map(h => `
@@ -378,6 +380,9 @@ function buildHTML() {
           </div>
         </div>
       </div>
+
+      <!-- Run mode only: live vacuum + weir trends beside the controls -->
+      <div class="col-xl-5 op-col-run" id="run-view-root"></div>
     </div>
   `;
 }

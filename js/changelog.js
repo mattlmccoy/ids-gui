@@ -3,6 +3,14 @@
 
 export const CHANGELOG = [
   {
+    version: '2026-12-18',
+    title: 'Run mode',
+    items: [
+      'New Run mode (Simple | Run | Pro): Operation shows only System Control, Quick Setpoints, fluid temperature control and pumps/valves/floats, with live trends beside them.',
+      'Live trends show vacuum against its setpoint and the Weir, Weir OVF and input pump history, over the last 5, 15, 30 or 60 minutes, from the same data as the Trends tab.'
+    ]
+  },
+  {
     version: '2026-12-17',
     title: 'Fix false frozen-screen stop',
     items: [

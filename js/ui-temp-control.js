@@ -36,7 +36,7 @@ export function initTempControl(container) {
         <div class="text-muted mt-1">Raise Kp for a faster warm-up, lower it if the fluid overshoots. Ki removes the last steady offset; lower it if the fluid slowly swings around the target.</div>
       </details>
       <div class="small mt-2" id="tc-status"></div>
-      <div class="small text-muted mt-1">Every 5 s the background link sets the aux heater target from the fluid thermistor error, rising at most 10 °C/min and never above Max heater. R17 still cuts the heater off above Max heater. While ON, this page manages the controller's Fluid Temp and Heater Temp setpoints. It needs this page open; if it closes, R17's own control takes over at the last fluid reading, still capped by Max heater.</div>
+      <div class="small text-muted mt-1 run-hide">Every 5 s the background link sets the aux heater target from the fluid thermistor error, rising at most 10 °C/min and never above Max heater. R17 still cuts the heater off above Max heater. While ON, this page manages the controller's Fluid Temp and Heater Temp setpoints. It needs this page open; if it closes, R17's own control takes over at the last fluid reading, still capped by Max heater.</div>
     </div>
   </div>`;
   root.querySelector('#tc-apply').addEventListener('click', () => void apply(root.querySelector('#tc-enabled').checked));

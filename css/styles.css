@@ -670,6 +670,21 @@ html, body {
 .experience-segmented button { border: 0; border-radius: .38rem; padding: .35rem .65rem; color: var(--text-muted); background: transparent; font-size: .72rem; font-weight: 700; }
 .experience-segmented button.active { color: #fff; background: var(--accent-blue); box-shadow: var(--shadow-sm); }
 [data-experience-mode="simple"][data-experience-advanced="false"] .experience-advanced { display: none !important; }
+/* Run mode: Operation stripped to controls + setpoints + pumps/valves/floats, live trends on the right. */
+.op-col-run { display: none; }
+[data-experience-mode="run"] .op-col-run { display: block; }
+[data-experience-mode="run"] .run-hide { display: none !important; }
+/* Quick Setpoints directly under System Control while running; temperature control after them. */
+[data-experience-mode="run"] .op-col-controls { display: flex; flex-direction: column; }
+[data-experience-mode="run"] #temp-control-root { order: 1; }
+[data-experience-mode="run"] .op-col-controls .sp-grid { grid-template-columns: 1fr; }
+@media (min-width: 1200px) {
+  [data-experience-mode="run"] .op-col-controls { flex: 0 0 36%; max-width: 36%; }
+  [data-experience-mode="run"] .op-col-indicators { flex: 0 0 20%; max-width: 20%; }
+  [data-experience-mode="run"] .op-col-run { flex: 0 0 44%; max-width: 44%; position: sticky; top: .5rem; align-self: flex-start; }
+}
+.run-chart { position: relative; height: 230px; }
+.run-chart-states { height: 150px; }
 [data-experience-mode="simple"][data-experience-advanced="false"] #debug-diagnostics-side { width: 100%; }
 
 .settings-group {

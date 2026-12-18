@@ -1,7 +1,8 @@
 /* Shared progressive-disclosure mode. This changes presentation only. */
 
 const STORAGE_KEY = 'ids.experienceMode';
-const MODES = new Set(['simple', 'pro']);
+// run: Operation stripped to what is watched while printing, with live trends beside it.
+const MODES = new Set(['simple', 'run', 'pro']);
 
 export function getExperienceMode() {
   try {
@@ -48,15 +49,15 @@ export function syncExperienceControls() {
     button.setAttribute('aria-pressed', String(selected));
   });
   document.querySelectorAll('[data-experience-current]').forEach(element => {
-    element.textContent = mode === 'pro' ? 'Pro' : 'Simple';
+    element.textContent = mode === 'pro' ? 'Pro' : mode === 'run' ? 'Run' : 'Simple';
   });
   document.querySelectorAll('[data-experience-reveal]').forEach(button => {
-    button.classList.toggle('d-none', mode === 'pro');
+    button.classList.toggle('d-none', mode !== 'simple');
     const showLabel = button.dataset.showLabel || 'Show advanced controls';
     const hideLabel = button.dataset.hideLabel || 'Hide advanced controls';
     const icon = revealed ? 'bi-chevron-up' : 'bi-sliders';
     button.innerHTML = `<i class="bi ${icon} me-1"></i>${revealed ? hideLabel : showLabel}`;
-    button.setAttribute('aria-expanded', String(revealed || mode === 'pro'));
+    button.setAttribute('aria-expanded', String(revealed || mode !== 'simple'));
   });
 }
 

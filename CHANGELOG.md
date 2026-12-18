@@ -3,6 +3,15 @@
 All notable changes to this project are documented in this file. The most recent entries are
 also shown in-app via the header **What's new** dropdown (see `js/changelog.js`).
 
+## 2026-12-18
+
+### Added
+- **Run mode** (`js/ui-run-view.js`): a third presentation mode for printing. Operation keeps the KPI
+  bar, System Control, Quick Setpoints (one per row), fluid temperature control and pumps/valves/
+  floats, hides remote access, mode help, advanced setpoints, config files and heaters, and adds a
+  sticky Live trends column: vacuum vs vacuum setpoint, and Weir / Weir OVF / input pump lanes, over
+  5?60 min from the Trends sample buffer (`getChartData`).
+
 ## 2026-12-17
 
 ### Fixed
