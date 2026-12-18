@@ -3,6 +3,16 @@
 
 export const CHANGELOG = [
   {
+    version: '2026-12-18c',
+    title: 'Readable Run trends',
+    items: [
+      'Run mode trends now take two thirds of the width, with pumps, valves and floats in a compact strip underneath; the unused Pressure and Main Heater tiles are hidden in Run mode.',
+      'Vacuum shows a bold 10 s average over the faint raw signal, the current value and setpoint in the header, and the setpoint on a 0-based scale.',
+      'Weir, Weir OVF and input pump are shaded bands with a summary of the current state, time up/on and switches per minute. The default window is 5 min.',
+      'Quick Setpoints in Run mode are a 2x2 grid with Vacuum and Recirc Drive on top, labels above the inputs.'
+    ]
+  },
+  {
     version: '2026-12-18b',
     title: 'Reconnect after reload, and printer console control',
     items: [

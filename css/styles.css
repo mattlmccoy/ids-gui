@@ -677,15 +677,25 @@ html, body {
 /* Quick Setpoints directly under System Control while running; temperature control after them. */
 [data-experience-mode="run"] .op-col-controls { display: flex; flex-direction: column; }
 [data-experience-mode="run"] #temp-control-root { order: 1; }
-[data-experience-mode="run"] .op-col-controls .sp-grid { grid-template-columns: 1fr; }
+/* 2x2 with Vacuum and Recirc Drive on top; each label gets its own line so it is never clipped. */
+[data-experience-mode="run"] .op-col-controls .sp-grid { grid-template-columns: 1fr 1fr; }
+[data-experience-mode="run"] .op-col-controls .sp-item label { flex: 1 0 100%; white-space: normal; }
+/* Wide screens: controls on the left; live trends and a compact pumps/valves/floats strip on the right. */
 @media (min-width: 1200px) {
-  [data-experience-mode="run"] .op-col-controls { flex: 0 0 36%; max-width: 36%; }
-  [data-experience-mode="run"] .op-col-indicators { flex: 0 0 20%; max-width: 20%; }
-  [data-experience-mode="run"] .op-col-run { flex: 0 0 44%; max-width: 44%; position: sticky; top: .5rem; align-self: flex-start; }
+  [data-experience-mode="run"] .op-row { display: grid; grid-template-columns: minmax(0, 34fr) minmax(0, 66fr); gap: 1rem; margin: 0; }
+  [data-experience-mode="run"] .op-row > * { width: auto; max-width: none; padding: 0; margin: 0; }
+  [data-experience-mode="run"] .op-col-controls { grid-column: 1; grid-row: 1 / span 2; }
+  [data-experience-mode="run"] .op-col-run { grid-column: 2; grid-row: 1; }
+  [data-experience-mode="run"] .op-col-indicators { grid-column: 2; grid-row: 2; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; align-content: start; }
+  [data-experience-mode="run"] .op-col-indicators > .dash-card { margin-bottom: 0 !important; }
 }
-.run-chart { position: relative; height: 230px; }
+/* Tiles that never change on this machine (pressure is not measured, main heater not installed). */
+[data-experience-mode="run"] #kpi-tile-pressure, [data-experience-mode="run"] #kpi-tile-main-heater { display: none !important; }
+.run-chart { position: relative; height: 300px; }
+.run-lane-stats { display: flex; flex-wrap: wrap; gap: .4rem .9rem; color: var(--text-secondary); }
+.run-lane-chip { padding-left: .55rem; border-left: 3px solid var(--lane); }
 .printer-link-row { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; padding-top: .5rem; border-top: 1px solid var(--border-color); }
-.run-chart-states { height: 150px; }
+.run-chart-states { height: 160px; }
 [data-experience-mode="simple"][data-experience-advanced="false"] #debug-diagnostics-side { width: 100%; }
 
 .settings-group {

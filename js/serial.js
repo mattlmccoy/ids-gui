@@ -540,7 +540,7 @@ export async function autoConnectOnLoad() {
   if (!await startLinkWorker()) return false;
   linkMode = 'worker';
   store.setConnection('CONNECTING');
-  store.log('info', 'Reconnecting automatically to the controller allowed earlier?');
+  store.log('info', 'Reconnecting automatically to the controller allowed earlier…');
   recordIncident('serial-auto-connect', 'info', 'Page loaded: reopening the previously allowed controller without a click.', { port: portDescription(target), visibility: pageVisibility() });
   const result = await requestLink({ type: 'open', info: target.getInfo?.() || {} }, 20_000);
   if (!result.ok) {

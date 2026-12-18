@@ -3,12 +3,26 @@
 All notable changes to this project are documented in this file. The most recent entries are
 also shown in-app via the header **What's new** dropdown (see `js/changelog.js`).
 
+## 2026-12-18 (c)
+
+### Changed
+- **Run mode readability.** At >= 1200 px Operation becomes a grid: controls (34%) on the left,
+  Live trends (66%) and a 3-column pumps/valves/floats strip on the right; Pressure and Main Heater
+  tiles hidden in Run mode. Vacuum: 10 s rolling mean (bold) over faint raw, value + setpoint in the
+  header, setpoint axis from 0. Lanes: filled to each lane's baseline with per-lane state, % up/on
+  and switches/min. Default window 5 min; points sorted before averaging. Quick Setpoints 2x2
+  (Vacuum, Recirc Drive on top) with labels on their own line.
+
+### Fixed
+- The printer-console allow switch now enables when the simulator starts.
+- Three characters mangled to `?` by an editing script (log message, changelog).
+
 ## 2026-12-18 (b)
 
 ### Fixed
 - **IDS stopped after a GUI reload/update.** R17's `Do_Handshake` sets `Run_MODE = 0` when no serial
   message arrives for 45 s (`serialEvent` resets `HANDSHAKE_Timer`). A reload or update closed the
-  link and nothing reopened it until someone clicked Connect (2026-12-17 20:30:44 reload ? Run
+  link and nothing reopened it until someone clicked Connect (2026-12-17 20:30:44 reload → Run
   stopped ~45 s later). The page now reopens the previously allowed Arduino on load through the
   background link (`autoConnectOnLoad`, `pickAutoConnectPort`); pressing Disconnect records the
   operator's choice and suppresses it.
@@ -28,7 +42,7 @@ also shown in-app via the header **What's new** dropdown (see `js/changelog.js`)
   bar, System Control, Quick Setpoints (one per row), fluid temperature control and pumps/valves/
   floats, hides remote access, mode help, advanced setpoints, config files and heaters, and adds a
   sticky Live trends column: vacuum vs vacuum setpoint, and Weir / Weir OVF / input pump lanes, over
-  5?60 min from the Trends sample buffer (`getChartData`).
+  5–60 min from the Trends sample buffer (`getChartData`).
 
 ## 2026-12-17
 

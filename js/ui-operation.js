@@ -171,7 +171,7 @@ function buildHTML() {
       </div>
     </div>
 
-    <div class="row g-3">
+    <div class="row g-3 op-row">
       <!-- Left: Controls + Setpoints -->
       <div class="col-xl-7 op-col-controls">
         <!-- System Controls -->
@@ -1245,6 +1245,7 @@ function initPrinterLinkControl() {
   toggle.addEventListener('change', () => { setConsoleControlAllowed(toggle.checked); render(); });
   store.on('printer-link', render);
   store.on('connection', render);
+  store.on('simulation', render);
   render();
 }
 
