@@ -3,6 +3,17 @@
 All notable changes to this project are documented in this file. The most recent entries are
 also shown in-app via the header **What's new** dropdown (see `js/changelog.js`).
 
+## 2026-12-18 (d)
+
+### Fixed
+- **Printer console link on the lab PC.** RFAM Suite serves VPI from its local operator
+  (`http://127.0.0.1:8020`), a different origin from this GUI, so the BroadcastChannel link never
+  reached it. The connected tab now also POSTs its snapshot to `<operator>/api/ids/bridge` every
+  second (`X-VPI-Client: 1`, 3 s timeout, 5 s retry when unreachable) and runs the console commands
+  returned in the reply through the same handler as the channel; acks go in the next post. Operator
+  address: `localStorage['ids.printerBridgeUrl']`, default `http://127.0.0.1:8020`. Needs VPI 0.78.0.
+  The allow row shows "VPI linked" / "VPI not reachable".
+
 ## 2026-12-18 (c)
 
 ### Changed

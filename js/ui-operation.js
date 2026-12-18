@@ -1237,9 +1237,11 @@ function initPrinterLinkControl() {
     toggle.checked = isConsoleControlAllowed();
     toggle.disabled = !live;
     const last = state.lastResult ? ` Last: ${state.lastResult.label} ${state.lastResult.ok ? 'accepted' : 'rejected'} ${new Date(state.lastResult.at).toLocaleTimeString()}.` : '';
+    const b = state.bridge || {};
+    const link = !live || b.ok === null ? '' : b.ok ? ' VPI linked.' : ` VPI not reachable at ${b.url} (is the printerface running?).`;
     status.textContent = !live ? 'Connect to the controller to allow printer console control.'
-      : toggle.checked ? `ON: the printer console (VPI) can run, stop and change setpoints. Every request is logged.${last}`
-        : `Off. The printer console (VPI) can show IDS readings but not control it.${last}`;
+      : toggle.checked ? `ON: the printer console (VPI) can run, stop and change setpoints. Every request is logged.${link}${last}`
+        : `Off. The printer console (VPI) can show IDS readings but not control it.${link}${last}`;
     status.className = `small ${toggle.checked ? 'text-warning' : 'text-muted'}`;
   };
   toggle.addEventListener('change', () => { setConsoleControlAllowed(toggle.checked); render(); });

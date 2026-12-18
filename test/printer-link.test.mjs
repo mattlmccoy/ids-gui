@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildIdsSnapshot, parseConsoleRequest, CONSOLE_COMMANDS } from '../js/printer-link.js';
+import { buildIdsSnapshot, parseConsoleRequest, CONSOLE_COMMANDS, bridgeUrl, DEFAULT_BRIDGE_URL } from '../js/printer-link.js';
 
 test('snapshot is compact, read-only data with 999 and missing values as null', () => {
   const snap = buildIdsSnapshot({
@@ -24,4 +24,14 @@ test('console requests are validated with the same allowlist as the GUI', () => 
   assert.deepEqual(parseConsoleRequest({ type: 'command', id: 'f', command: 'temp_control', value: { enabled: true, targetC: '30' } }).value, { enabled: true, targetC: 30 });
   assert.match(parseConsoleRequest({ type: 'command', id: 'g', command: 'temp_control', value: {} }).error, /enabled/);
   assert.deepEqual(Object.keys(CONSOLE_COMMANDS).sort(), ['all_modes_off', 'run', 'set_flow', 'set_max_heater', 'set_temperature', 'set_vacuum', 'stop', 'stop_drain', 'temp_control']);
+});
+
+test('bridge address: the lab PC operator by default, a valid override otherwise', () => {
+  const at = value => ({ getItem: () => value });
+  assert.equal(DEFAULT_BRIDGE_URL, 'http://127.0.0.1:8020');
+  assert.equal(bridgeUrl(at(null)), 'http://127.0.0.1:8020');
+  assert.equal(bridgeUrl(at('http://192.168.1.20:8020/')), 'http://192.168.1.20:8020');
+  assert.equal(bridgeUrl(at('javascript:alert(1)')), 'http://127.0.0.1:8020');
+  assert.equal(bridgeUrl(at('http://host/path')), 'http://127.0.0.1:8020');
+  assert.equal(bridgeUrl({ getItem: () => { throw new Error('blocked'); } }), 'http://127.0.0.1:8020');
 });

@@ -3,6 +3,15 @@
 
 export const CHANGELOG = [
   {
+    version: '2026-12-18d',
+    title: 'Printer console link that works on the lab PC',
+    items: [
+      'The lab PC runs the printer console (VPI) from its own local server, so the two screens could not see each other. This GUI now sends its readings to that server once a second and picks up console commands there.',
+      'The "Allow printer console control" row says whether VPI is linked. If VPI is not running, it says so; the IDS keeps running normally either way.',
+      'The first time, Chrome may ask to let this site reach apps on this computer. Allow it.'
+    ]
+  },
+  {
     version: '2026-12-18c',
     title: 'Readable Run trends',
     items: [
