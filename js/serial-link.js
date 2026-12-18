@@ -106,6 +106,15 @@ export function matchGrantedPort(ports, info, vendorId = ARDUINO_VENDOR_ID) {
 }
 
 /**
+ * Port to reopen automatically when the page loads: only an already-allowed Arduino (the IDS
+ * controller), never some other serial device the browser was once allowed to use.
+ */
+export function pickAutoConnectPort(ports, vendorId = ARDUINO_VENDOR_ID) {
+  if (!Array.isArray(ports)) return null;
+  return ports.find(port => { try { return port?.getInfo?.().usbVendorId === vendorId; } catch (_) { return false; } }) || null;
+}
+
+/**
  * Decide from the page's last answer whether the screen is frozen, and whether the freeze has
  * lasted long enough that the controller should be stopped deliberately (once).
  */

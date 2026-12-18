@@ -1,7 +1,9 @@
 /* ===== ui-operation.js — Operation tab (dashboard layout) ===== */
 
 import store from './state.js';
-import { connect as serialConnect, disconnect as serialDisconnect, getFreezeStopMinutes, setFreezeStopMinutes, getLinkMode } from './serial.js';
+import { connect as serialConnect, disconnect as serialDisconnect, getFreezeStopMinutes, setFreezeStopMinutes, getLinkMode, getTempControlConfig, setTempControlConfig } from './serial.js';
+import { initPrinterLink, setConsoleControlAllowed, getConsoleLinkState, isConsoleControlAllowed } from './printer-link.js';
+import { validateCommandPayload } from './command-allowlist.js';
 import { FREEZE_STOP_MINUTE_OPTIONS } from './serial-link.js';
 import { TEMPERATURE_ROLES, temperatureRole } from './temperature-roles.js';
 import { initTempControl } from './ui-temp-control.js';
@@ -80,6 +82,8 @@ export function initOperationTab() {
   bindEvents();
   initTempControl(document.getElementById('temp-control-root'));
   initRunView(document.getElementById('run-view-root'));
+  initPrinterLink({ executor: executeConsoleCommand, tempControlState: getTempControlConfig });
+  initPrinterLinkControl();
   initNominalSetpoints();
   store.on('data', updateDisplay);
   store.on('connection', updateConnectionUI);
@@ -238,6 +242,13 @@ function buildHTML() {
             <div class="d-flex align-items-center justify-content-between gap-2 flex-wrap mt-3">
               <div class="mode-command-status" id="mode-command-status" role="status">Buttons reflect live controller state.</div>
               <div class="d-flex gap-2 flex-wrap"><button class="btn btn-sm btn-outline-secondary" data-experience-reveal data-show-label="Show advanced controls" data-hide-label="Hide advanced controls"></button><button class="btn btn-sm btn-outline-info" id="btn-open-system-map"><i class="bi bi-diagram-3 me-1"></i>System map & mode guide</button></div>
+            </div>
+            <div class="printer-link-row mt-2" id="printer-link-row">
+              <div class="form-check form-switch m-0">
+                <input class="form-check-input" type="checkbox" role="switch" id="printer-link-allow">
+                <label class="form-check-label small" for="printer-link-allow"><i class="bi bi-printer me-1"></i>Allow printer console control</label>
+              </div>
+              <span class="small text-muted" id="printer-link-status">Off. The printer console (VPI) can show IDS readings but not control it.</span>
             </div>
             <div class="run-hide">${modeHelpHTML()}</div>
           </div>
@@ -973,7 +984,7 @@ function syncStopDrainButton(connected = store.connection === 'CONNECTED' || sto
   button.disabled = !connected || Boolean(blocking) || pendingModes.has('Drain_MODE');
 }
 
-async function startStopAndDrain() {
+async function startStopAndDrain(options = {}) {
   if (stopDrainSequence) {
     cancelStopAndDrain('Stop & Drain canceled by the operator. Run stays off; Drain was not started.');
     return;
@@ -983,7 +994,7 @@ async function startStopAndDrain() {
     setModeStatusMessage(`Stop & Drain blocked: ${MODE_DEFINITIONS[blocking].label} is active. Turn it OFF and wait for its readback first.`);
     return;
   }
-  const ok = await confirm('Stop and drain',
+  const ok = options.skipConfirm === true || await confirm('Stop and drain',
     '<p class="mb-1"><strong>This sends Run OFF, waits for the controller to confirm the stop and finish its wind-down (about 15 s), then turns Drain ON.</strong></p>' +
     '<p class="mb-1">Drain runs the drain pump and opens manifold valves 1 and 2. R17 commands the separate drain valve OFF.</p>' +
     '<p class="text-warning mb-0">Confirm the physical route and waste container before proceeding, and stay at the machine. Click the button again to cancel before Drain starts.</p>',
@@ -1146,11 +1157,11 @@ async function requestMode(key, value, message) {
   return true;
 }
 
-async function commandAllModesOff() {
-  const ok = await confirm('Command all modes OFF',
+async function commandAllModesOff(options = {}) {
+  const ok = options.skipConfirm === true || await confirm('Command all modes OFF',
     '<p><strong>This sends OFF for Run, Purge, Flush, and Drain.</strong></p><p class="mb-0">Stay at the machine until every controller readback confirms OFF. This is a controlled shutdown command, not an emergency stop.</p>',
     'Command all OFF', 'btn-danger');
-  if (!ok) return;
+  if (!ok) return false;
   if (stopDrainSequence) cancelStopAndDrain('Stop & Drain canceled by All Modes Off.');
   cancelAllAutoOffTimers();
   guiAutoOffArmed.clear();
@@ -1158,7 +1169,7 @@ async function commandAllModesOff() {
     const [key] = Object.keys(JSON.parse(command));
     if (!await send(command)) {
       setModeStatusMessage(`All Modes Off interrupted while sending ${key}. Verify the machine locally.`);
-      return;
+      return false;
     }
     const pending = { value: 0, at: Date.now(), sequence: dataSequence };
     pendingModes.set(key, pending);
@@ -1170,6 +1181,71 @@ async function commandAllModesOff() {
   setModeStatusMessage('All Modes Off sent. Waiting for the controller to confirm all five modes are off…');
   startCompactCountdown('All modes OFF verification', 8, 'all-off');
   store.log('command', 'All operating modes commanded OFF');
+  return true;
+}
+
+/* ---------- Printer console (VPI) commands, see js/printer-link.js ---------- */
+
+const CONSOLE_SETPOINT_KEYS = { set_vacuum: 'Vacuum_SETPOINT', set_flow: 'Flow_SETPOINT', set_temperature: 'Temperature_SETPOINT', set_max_heater: 'TemperatureMAX_SETPOINT' };
+const consoleResult = (ok, message) => (ok ? { ok: true, message } : { ok: false, message: 'Could not send to the controller. Check the USB link.' });
+
+/** Runs a validated console request through the same paths and interlocks as the Operation buttons. The console asks for confirmation on its side. */
+export async function executeConsoleCommand(command, value) {
+  if (store.connection !== 'CONNECTED' && !store.simulationActive) return { ok: false, message: 'The IDS is not connected to the controller.' };
+  switch (command) {
+    case 'run': {
+      const maintenance = activeMaintenanceMode(store.data);
+      if (maintenance) return { ok: false, message: `Run blocked: ${MODE_DEFINITIONS[maintenance].label} is active.` };
+      if (stopDrainSequence) cancelStopAndDrain('Stop & Drain canceled because Run was requested from the printer console.');
+      return consoleResult(await requestMode('Run_MODE', 1, 'Run requested from the printer console'), 'Run requested.');
+    }
+    case 'stop':
+      return consoleResult(await requestMode('Run_MODE', 0, 'Run stop requested from the printer console'), 'Stop requested.');
+    case 'stop_drain': {
+      if (stopDrainSequence) return { ok: false, message: 'Stop & Drain is already running.' };
+      const blocking = activeMaintenanceMode(store.data);
+      if (blocking) return { ok: false, message: `Stop & Drain blocked: ${MODE_DEFINITIONS[blocking].label} is active.` };
+      void startStopAndDrain({ skipConfirm: true });
+      return { ok: true, message: 'Stop & Drain started: Drain begins after the confirmed wind-down (about 15 s).' };
+    }
+    case 'all_modes_off':
+      return consoleResult(await commandAllModesOff({ skipConfirm: true }), 'All Modes Off sent.');
+    case 'temp_control': {
+      const saved = setTempControlConfig({ ...getTempControlConfig(), ...value });
+      store.emit('temp-control-config', saved);
+      return { ok: true, message: saved.enabled ? `Fluid temperature control ON: target ${saved.targetC} °C, max heater ${saved.maxC} °C.` : 'Fluid temperature control OFF.' };
+    }
+    default: {
+      const key = CONSOLE_SETPOINT_KEYS[command];
+      if (!key) return { ok: false, message: 'Unknown command.' };
+      const payload = JSON.stringify({ [key]: String(value) });
+      const check = validateCommandPayload(payload);
+      if (!check.ok) return { ok: false, message: `Rejected: ${check.error}.` };
+      const ok = await send(payload);
+      if (ok) store.log('command', `${key} = ${value} (printer console)`);
+      return consoleResult(ok, `${key} set to ${value}.`);
+    }
+  }
+}
+
+function initPrinterLinkControl() {
+  const toggle = document.getElementById('printer-link-allow');
+  const status = document.getElementById('printer-link-status');
+  const render = () => {
+    const live = store.connection === 'CONNECTED' || store.simulationActive;
+    const state = getConsoleLinkState();
+    toggle.checked = isConsoleControlAllowed();
+    toggle.disabled = !live;
+    const last = state.lastResult ? ` Last: ${state.lastResult.label} ${state.lastResult.ok ? 'accepted' : 'rejected'} ${new Date(state.lastResult.at).toLocaleTimeString()}.` : '';
+    status.textContent = !live ? 'Connect to the controller to allow printer console control.'
+      : toggle.checked ? `ON: the printer console (VPI) can run, stop and change setpoints. Every request is logged.${last}`
+        : `Off. The printer console (VPI) can show IDS readings but not control it.${last}`;
+    status.className = `small ${toggle.checked ? 'text-warning' : 'text-muted'}`;
+  };
+  toggle.addEventListener('change', () => { setConsoleControlAllowed(toggle.checked); render(); });
+  store.on('printer-link', render);
+  store.on('connection', render);
+  render();
 }
 
 function reconcilePendingModes(data) {

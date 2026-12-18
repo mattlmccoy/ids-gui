@@ -3,6 +3,24 @@
 All notable changes to this project are documented in this file. The most recent entries are
 also shown in-app via the header **What's new** dropdown (see `js/changelog.js`).
 
+## 2026-12-18 (b)
+
+### Fixed
+- **IDS stopped after a GUI reload/update.** R17's `Do_Handshake` sets `Run_MODE = 0` when no serial
+  message arrives for 45 s (`serialEvent` resets `HANDSHAKE_Timer`). A reload or update closed the
+  link and nothing reopened it until someone clicked Connect (2026-12-17 20:30:44 reload ? Run
+  stopped ~45 s later). The page now reopens the previously allowed Arduino on load through the
+  background link (`autoConnectOnLoad`, `pickAutoConnectPort`); pressing Disconnect records the
+  operator's choice and suppresses it.
+
+### Added
+- **Printer console link** (`js/printer-link.js`): same-origin BroadcastChannel to VPI. Publishes a
+  compact status (~1 Hz, connected tab only) and executes console requests (run, stop, Stop & Drain,
+  All Modes Off, vacuum/recirc/fluid-target/max-heater setpoints, smooth temperature control) only
+  while "Allow printer console control" is on, through `executeConsoleCommand` (the buttons' own
+  paths and interlocks; setpoints via the command allowlist). Every request is logged and acked. The
+  switch resets on load and on disconnect.
+
 ## 2026-12-18
 
 ### Added

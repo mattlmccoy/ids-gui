@@ -10,13 +10,15 @@ import { shouldAutoReconnect, selectReconnectPort, nextReconnectDelayMs, isTelem
 import { recordIncident } from './incident-log.js';
 import {
   ARDUINO_VENDOR_ID, BAUD_RATE, BUFFER_MAX, LINK_PROBE_TIMEOUT_MS,
-  createFrameParser, clampPollInterval, normalizeFreezeStopMinutes
+  createFrameParser, clampPollInterval, normalizeFreezeStopMinutes, pickAutoConnectPort
 } from './serial-link.js';
 import { normalizeTempControlConfig } from './temp-control.js';
 
 const NOMINAL_POLL_INTERVAL_MS = 1000;
 const FREEZE_STOP_PREF_KEY = 'ids.linkFreezeStopMinutes';
 const TEMP_CONTROL_KEY = 'ids.tempControl.v1';
+// '0' only after the operator pressed Disconnect; otherwise the page reconnects itself on load.
+const AUTO_CONNECT_KEY = 'ids.autoConnect';
 
 let port = null;
 let reader = null;
@@ -509,6 +511,7 @@ export async function connect() {
   }
 
   const result = await requestLink({ type: 'open', info: picked.getInfo?.() || {} }, 20_000);
+  if (result.ok) setAutoConnect(true);
   if (!result.ok) {
     store.log('error', `Connection failed: ${result.error}`);
     recordIncident('serial-connect-failed', 'error', `Serial connection failed: ${result.error}`, {
@@ -518,7 +521,38 @@ export async function connect() {
   }
 }
 
+function setAutoConnect(on) {
+  try { globalThis.localStorage?.setItem(AUTO_CONNECT_KEY, on ? '1' : '0'); } catch (_) { /* non-persistent browser */ }
+}
+
+/**
+ * Reopen the controller the operator already allowed, without a click, right after the page loads.
+ * R17 stops Run after 45 s without a message from the GUI (Do_Handshake), so a reload or a GUI
+ * update must not leave the link closed until someone clicks Connect (2026-12-17 20:30).
+ */
+export async function autoConnectOnLoad() {
+  let wanted = true;
+  try { wanted = globalThis.localStorage?.getItem(AUTO_CONNECT_KEY) !== '0'; } catch (_) { /* default on */ }
+  if (!wanted || store.connection !== 'DISCONNECTED' || typeof navigator === 'undefined' || !navigator.serial) return false;
+  const target = pickAutoConnectPort(await navigator.serial.getPorts());
+  if (!target) return false;
+  // shortcut: background link only; the in-page fallback still needs a Connect click.
+  if (!await startLinkWorker()) return false;
+  linkMode = 'worker';
+  store.setConnection('CONNECTING');
+  store.log('info', 'Reconnecting automatically to the controller allowed earlier?');
+  recordIncident('serial-auto-connect', 'info', 'Page loaded: reopening the previously allowed controller without a click.', { port: portDescription(target), visibility: pageVisibility() });
+  const result = await requestLink({ type: 'open', info: target.getInfo?.() || {} }, 20_000);
+  if (!result.ok) {
+    store.log('warning', `Automatic reconnect failed: ${result.error}. Click Connect.`);
+    recordIncident('serial-connect-failed', 'error', `Automatic reconnect failed: ${result.error}`, { errorMessage: result.error, visibility: pageVisibility() });
+    if (store.connection !== 'DISCONNECTED') store.setConnection('DISCONNECTED');
+  }
+  return !!result.ok;
+}
+
 export async function disconnect(reason = 'manual') {
+  if (reason === 'manual') setAutoConnect(false); // the operator chose to disconnect: stay disconnected after a reload
   if (linkMode === 'worker' && linkWorker) {
     await requestLink({ type: 'close', reason }, 15_000);
     return;

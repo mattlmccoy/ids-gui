@@ -42,6 +42,14 @@ export function initTempControl(container) {
   root.querySelector('#tc-apply').addEventListener('click', () => void apply(root.querySelector('#tc-enabled').checked));
   root.querySelector('#tc-enabled').addEventListener('change', event => void apply(event.target.checked));
   store.on('temp-control', status => { lastStatus = status; render(); });
+  // Changed from the printer console: show the new settings here too.
+  store.on('temp-control-config', saved => {
+    root.querySelector('#tc-enabled').checked = saved.enabled;
+    root.querySelector('#tc-target').value = saved.targetC;
+    root.querySelector('#tc-max').value = saved.maxC;
+    if (!saved.enabled) lastStatus = null;
+    render();
+  });
   store.on('connection', render);
   render();
 }

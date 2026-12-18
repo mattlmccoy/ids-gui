@@ -684,6 +684,7 @@ html, body {
   [data-experience-mode="run"] .op-col-run { flex: 0 0 44%; max-width: 44%; position: sticky; top: .5rem; align-self: flex-start; }
 }
 .run-chart { position: relative; height: 230px; }
+.printer-link-row { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; padding-top: .5rem; border-top: 1px solid var(--border-color); }
 .run-chart-states { height: 150px; }
 [data-experience-mode="simple"][data-experience-advanced="false"] #debug-diagnostics-side { width: 100%; }
 

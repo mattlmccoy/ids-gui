@@ -3,6 +3,14 @@
 
 export const CHANGELOG = [
   {
+    version: '2026-12-18b',
+    title: 'Reconnect after reload, and printer console control',
+    items: [
+      'After a page reload or GUI update, the IDS reconnects to the controller you allowed before, without a click. R17 stops Run after 45 s without messages from the GUI, which is what stopped the IDS on 2026-12-17 at 20:30. Pressing Disconnect yourself still keeps it disconnected.',
+      'New "Allow printer console control" switch in System Control: the VPI printer console can show IDS readings, and while the switch is on it can run, stop, Stop & Drain, All Modes Off, change setpoints and smooth temperature control. Every request goes through the same checks as the buttons here and is logged. The switch turns off on reload or disconnect.'
+    ]
+  },
+  {
     version: '2026-12-18',
     title: 'Run mode',
     items: [

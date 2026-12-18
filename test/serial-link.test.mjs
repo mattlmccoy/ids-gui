@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createFrameParser, matchGrantedPort, assessPageResponsiveness, clampPollInterval,
-  normalizeFreezeStopMinutes, DEFAULT_FREEZE_STOP_MINUTES, PAGE_FROZEN_AFTER_MS
+  normalizeFreezeStopMinutes, DEFAULT_FREEZE_STOP_MINUTES, PAGE_FROZEN_AFTER_MS, pickAutoConnectPort
 } from '../js/serial-link.js';
 
 test('frame parser joins split frames, skips garbage, and survives braces inside strings', () => {
@@ -85,4 +85,14 @@ test('a page that really stops answering is detected after 5 s, recovers, and on
   const long = [{ t: 0 }];
   for (let t = 1000; t <= 601_000; t += 1000) long.push({ t });
   assert.deepEqual(watchLoop(long).filter(([k]) => k === 'stop')[0], ['stop', 600_000]);
+});
+
+test('auto-connect on page load only reopens an already-allowed Arduino (the IDS controller)', () => {
+  const port = vid => ({ getInfo: () => ({ usbVendorId: vid }) });
+  const other = port(0x1234);
+  const ids = port(0x2341);
+  assert.equal(pickAutoConnectPort([other, ids]), ids);
+  assert.equal(pickAutoConnectPort([other]), null); // never some other serial device
+  assert.equal(pickAutoConnectPort([]), null);
+  assert.equal(pickAutoConnectPort(undefined), null);
 });

@@ -1,7 +1,7 @@
 /* ===== app.js — Entry point: wires serial, state, and UI modules ===== */
 
 import store from './state.js';
-import { isSerialSupported } from './serial.js';
+import { isSerialSupported, autoConnectOnLoad } from './serial.js';
 import { setActiveTransport, getActiveTransport } from './transport.js';
 import { createCloudTransport } from './cloud-transport.js';
 import { getMirrorSession } from './mirror-session.js';
@@ -71,6 +71,8 @@ function boot() {
   initCSVExport();
   initNotifications();
   initRemoteControl();
+  // R17 stops Run after 45 s without GUI messages: reconnect at once after a reload or update.
+  if (!mirrorSession) void autoConnectOnLoad();
 
   // Wire up connection badge
   store.on('connection', updateConnectionBadge);
