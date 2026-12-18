@@ -35,6 +35,8 @@ let lastReconnectPortCount = null;
 let lastReconnectError = '';
 
 let lastPageReplyAt = Date.now();
+let oldestUnansweredPingAt = null; // first ping sent since the page last answered
+let unansweredPings = 0;
 let pageFrozen = false;
 let freezeStopSent = false;
 let freezeStopMs = DEFAULT_FREEZE_STOP_MINUTES * 60_000;
@@ -346,7 +348,7 @@ if (navigator.serial?.addEventListener) {
 setInterval(() => {
   const now = Date.now();
   const status = assessPageResponsiveness({
-    lastPageReplyAt, now,
+    oldestUnansweredPingAt, unansweredPings, now,
     connected: connection === 'CONNECTED',
     stopAlreadySent: freezeStopSent,
     stopAfterMs: freezeStopMs
@@ -361,8 +363,10 @@ setInterval(() => {
     freezeStopSent = true;
     void stopForFrozenScreen(status.silentForMs);
   }
-  // One outstanding ping is enough to detect recovery; don't flood a frozen page.
-  if (!pageFrozen) post({ type: 'ping', at: now });
+  // Keep pinging even while the page looks frozen, so its first answer is always seen.
+  post({ type: 'ping', at: now });
+  if (oldestUnansweredPingAt === null) oldestUnansweredPingAt = now;
+  unansweredPings += 1;
 }, PAGE_PING_INTERVAL_MS);
 
 async function stopForFrozenScreen(silentForMs) {
@@ -396,6 +400,8 @@ function notePageReply() {
     freezeStopSent = false;
   }
   lastPageReplyAt = now;
+  oldestUnansweredPingAt = null;
+  unansweredPings = 0;
 }
 
 /* ---------- Fluid temperature control ---------- */

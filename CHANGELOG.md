@@ -3,6 +3,17 @@
 All notable changes to this project are documented in this file. The most recent entries are
 also shown in-app via the header **What's new** dropdown (see `js/changelog.js`).
 
+## 2026-12-17
+
+### Fixed
+- **False frozen-screen stop.** The background link measured silence from the page's last reply and
+  stopped pinging once it declared the page frozen. A stall of the link's own thread (no pings sent)
+  therefore looked like a frozen page, and with no further pings the page could never answer, so the
+  10-minute Frozen-screen stop sent All Modes Off while the page was healthy (incident log
+  2026-12-17 18:56:52 `screen-frozen` → 19:06:43 `freeze-auto-stop`). Silence is now measured from
+  the oldest unanswered ping, frozen requires ≥ 3 unanswered pings, and pinging continues while
+  frozen.
+
 ## 2026-12-11 (c)
 
 ### Added

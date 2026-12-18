@@ -109,9 +109,17 @@ export function matchGrantedPort(ports, info, vendorId = ARDUINO_VENDOR_ID) {
  * Decide from the page's last answer whether the screen is frozen, and whether the freeze has
  * lasted long enough that the controller should be stopped deliberately (once).
  */
-export function assessPageResponsiveness({ lastPageReplyAt, now, connected, stopAlreadySent, frozenAfterMs = PAGE_FROZEN_AFTER_MS, stopAfterMs }) {
-  const silentForMs = Math.max(0, now - lastPageReplyAt);
-  const frozen = silentForMs >= frozenAfterMs;
+export const PAGE_FROZEN_MIN_UNANSWERED_PINGS = 3;
+
+/**
+ * Frozen = pings that were actually sent have gone unanswered: at least 3 of them, the oldest at
+ * least frozenAfterMs ago. Measuring from the oldest unanswered ping (not the last reply) means a
+ * stall of the background link's own thread can never look like a frozen page — that false
+ * positive once ran out the 10-minute stop on 2026-12-17.
+ */
+export function assessPageResponsiveness({ oldestUnansweredPingAt, unansweredPings = 0, now, connected, stopAlreadySent, frozenAfterMs = PAGE_FROZEN_AFTER_MS, stopAfterMs }) {
+  const silentForMs = oldestUnansweredPingAt === null || oldestUnansweredPingAt === undefined ? 0 : Math.max(0, now - oldestUnansweredPingAt);
+  const frozen = silentForMs >= frozenAfterMs && unansweredPings >= PAGE_FROZEN_MIN_UNANSWERED_PINGS;
   const shouldStop = frozen && connected === true && stopAlreadySent !== true
     && Number.isFinite(stopAfterMs) && stopAfterMs > 0 && silentForMs >= stopAfterMs;
   return { frozen, silentForMs, shouldStop };

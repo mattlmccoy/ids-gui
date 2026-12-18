@@ -3,6 +3,14 @@
 
 export const CHANGELOG = [
   {
+    version: '2026-12-17',
+    title: 'Fix false frozen-screen stop',
+    items: [
+      'Fixed a bug that stopped the IDS on 2026-12-17: a brief stall of the background link made it think the screen was frozen, it stopped checking, and 10 minutes later it sent All Modes Off while the screen was fine.',
+      'The screen now only counts as frozen when 3 or more checks actually sent to it go unanswered for 5 s, and checks continue so recovery is always seen.'
+    ]
+  },
+  {
     version: '2026-12-11c',
     title: 'Smooth fluid temperature control',
     items: [
