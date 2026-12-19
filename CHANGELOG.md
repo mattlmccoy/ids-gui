@@ -3,6 +3,19 @@
 All notable changes to this project are documented in this file. The most recent entries are
 also shown in-app via the header **What's new** dropdown (see `js/changelog.js`).
 
+## 2026-12-18 (e)
+
+### Fixed
+- **IDS tab crashed after ~11 hours and stopped the IDS.** The remote-status relay POST
+  (`/api/v1/telemetry`, ~25 a minute) only checked `response.ok` and never read the reply. Chrome
+  keeps a fetch and its buffers alive until the body is read, so each one leaked (confirmed against
+  the live relay: 200 unread replies left 200 live Resources after forced GC; read or cancelled
+  replies left none). The renderer grew ~1 MB a minute to ~850-920 MB and crashed on 2026-12-18 at
+  07:44 and 21:20; the background serial link dies with the renderer, so R17 stopped Run 45 s later.
+  Every fetch now reads its reply (`drainBody` in `js/utils.js`), including failed-status exits in
+  the printer link, relay commands, ntfy fallback, update check and nominal config.
+  `test/fetch-body.test.mjs` fails if a fetch in `js/` leaves its reply unread.
+
 ## 2026-12-18 (d)
 
 ### Fixed

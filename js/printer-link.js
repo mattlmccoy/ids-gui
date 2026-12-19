@@ -21,6 +21,7 @@ import { getFloatDisplayState } from './float-state.js';
 import { relayAlarmStatus } from './heater-visibility.js';
 import { validateCommandPayload } from './command-allowlist.js';
 import { recordIncident } from './incident-log.js';
+import { drainBody } from './utils.js';
 
 export const LINK_CHANNEL = 'ids-printer-link';
 export const LINK_VERSION = 1;
@@ -196,7 +197,7 @@ async function bridgeTick() {
       signal: AbortSignal.timeout(BRIDGE_TIMEOUT_MS),
       cache: 'no-store'
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) { await drainBody(res); throw new Error(`HTTP ${res.status}`); }
     commands = (await res.json())?.commands || [];
     setBridgeState(true);
   } catch (err) {

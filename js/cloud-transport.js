@@ -4,6 +4,7 @@
 
 import store from './state.js';
 import { validateCommandPayload } from './command-allowlist.js';
+import { drainBody } from './utils.js';
 
 const NOMINAL_POLL_INTERVAL_MS = 1000;
 let pollIntervalMs = NOMINAL_POLL_INTERVAL_MS;
@@ -54,6 +55,7 @@ export function createCloudTransport(activeSession) {
           headers: { ...headers, Authorization: `Bearer ${session.operatorToken}` },
           body: JSON.stringify(body),
         });
+        await drainBody(res);
         if (!res.ok) { store.log('error', `Relay rejected command (${res.status})`); return false; }
         store.emit('command-sent', trimmed);
         return true;
@@ -68,7 +70,7 @@ async function pollOnce() {
     const res = await fetch(`${session.workerUrl}/api/v1/status`, {
       headers: { Authorization: `Bearer ${session.viewerToken}` },
     });
-    if (!res.ok) return false;
+    if (!res.ok) { await drainBody(res); return false; }
     const frame = frameFromStatus(await res.json(), session.deviceId);
     if (!frame) return false;
     store.setConnection(frame.connection === 'CONNECTED' ? 'CONNECTED' : 'DISCONNECTED');

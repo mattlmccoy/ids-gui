@@ -1,3 +1,5 @@
+import { drainBody } from './utils.js';
+
 const NOMINAL_STORAGE_KEY = 'ids-nominal-config-v1';
 
 export async function loadNominalConfig() {
@@ -6,7 +8,7 @@ export async function loadNominalConfig() {
 
   try {
     const res = await fetch('./nominal-config.json', { cache: 'no-store' });
-    if (!res.ok) return null;
+    if (!res.ok) { await drainBody(res); return null; }
     const json = await res.json();
     return normalizeNominal(json);
   } catch (_) {

@@ -77,3 +77,10 @@ export function el(tag, attrs = {}, ...children) {
   }
   return elem;
 }
+
+/** Read and discard a fetch response body. Chrome keeps a request (and its memory) alive until
+ *  its body is read or cancelled, so every fetch must consume its reply even when only the status
+ *  matters. Never throws. */
+export async function drainBody(response) {
+  try { await response?.arrayBuffer(); } catch (_) { /* already used, aborted or network error */ }
+}

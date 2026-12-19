@@ -25,6 +25,7 @@ import { initExperienceMode } from './experience-mode.js';
 import { initChangelog } from './ui-changelog.js';
 import { initComponentRuntimeTracking } from './component-runtime.js';
 import { initIncidentLog } from './incident-log.js';
+import { drainBody } from './utils.js';
 
 const CURRENT_WEB_BUILD = document.querySelector('meta[name="ids-build-commit"]')?.content || 'local';
 const UPDATE_CHECK_INTERVAL_MS = 60_000;
@@ -124,7 +125,7 @@ function initDeploymentUpdates() {
 async function checkDeploymentInfo() {
   try {
     const response = await fetch(`./build-info.json?check=${Date.now()}`, { cache: 'no-store' });
-    if (!response.ok) return;
+    if (!response.ok) { await drainBody(response); return; }
     const info = await response.json();
     if (info.channel !== 'github-pages' || !info.commit) return;
     const badge = document.getElementById('deployment-badge');

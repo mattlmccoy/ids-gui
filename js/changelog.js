@@ -3,6 +3,14 @@
 
 export const CHANGELOG = [
   {
+    version: '2026-12-18e',
+    title: 'Fixed the slow memory leak that crashed the IDS screen',
+    items: [
+      'The screen sends a status update to the remote viewer about every 2 seconds and never read the replies. Chrome kept every one, so the page grew about 1 MB a minute until the tab crashed after roughly 11 hours, which stopped the IDS. Every reply is now read and released.',
+      'Page memory should now stay flat while running instead of climbing all day.'
+    ]
+  },
+  {
     version: '2026-12-18d',
     title: 'Printer console link that works on the lab PC',
     items: [

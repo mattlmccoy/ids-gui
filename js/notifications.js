@@ -5,6 +5,7 @@ import { getFloatDisplayState } from './float-state.js';
 import { decodeAlarmStatus, isActiveError } from './errors.js';
 import { shouldSuppressHeaterError, relayAlarmStatus } from './heater-visibility.js';
 import { calculateDualPressure } from './pressure-sensing.js';
+import { drainBody } from './utils.js';
 
 const LOCAL_ENABLED_KEY = 'ids-weir-ovf-notifications';
 const REMOTE_CONFIG_KEY = 'ids-remote-alert-config-v1';
@@ -267,6 +268,9 @@ async function postTelemetrySnapshot(config) {
         telemetry
       })
     });
+    // Always read the reply: an unread body keeps the request alive in Chrome. Two of these a
+    // second grew the page by ~1 MB a minute until the tab crashed (2026-12-18, 07:44 and 21:20).
+    await drainBody(response);
     if (!response.ok) throw new Error(`telemetry relay returned HTTP ${response.status}`);
     lastTelemetrySentAt = Date.now();
   } catch (error) {
@@ -380,6 +384,7 @@ async function postRemoteEvent(type, message, config = getRemoteAlertConfig()) {
       const deliveryResult = await deliveryResponse.json();
       result.event = deliveryResult.event;
     } else {
+      await drainBody(deliveryResponse);
       result.event.notification_status = 'sent-direct';
     }
     result.directFallback = true;
@@ -439,6 +444,7 @@ async function publishDirectNtfy(type, body, config) {
       message: body.message || defaultMessages[type]
     })
   });
+  await drainBody(response);
   if (!response.ok) throw new Error(`relay and direct ntfy delivery failed (ntfy HTTP ${response.status})`);
 }
 
